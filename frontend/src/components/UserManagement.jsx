@@ -37,7 +37,7 @@ export function UserManagement(){
   {edit&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setEdit(null)}}><form className="modal" role="dialog" aria-modal="true" aria-label={edit.isNew?'Add user':'Edit user'} onSubmit={save}>
    <div className="formhead"><h2>{edit.isNew?'Add user':'Edit user'}</h2><button type="button" className="x" aria-label="Close" disabled={busy} onClick={()=>setEdit(null)}><Icon name="close" size={16}/></button></div>
    {formErr&&<div className="error" role="alert">{formErr}</div>}
-   <label>Username *<input required minLength={3} disabled={!edit.isNew} value={edit.username} onChange={e=>setEdit(o=>({...o,username:e.target.value}))} placeholder="e.g. rahul.sales"/></label>
+   <label>Username *<input required minLength={3} disabled={!edit.isNew} value={edit.username} onChange={e=>{const v=e.target.value.toLowerCase().replace(/\s+/g,'.').replace(/[^a-z0-9._@-]/g,'');setEdit(o=>({...o,username:v}))}} placeholder="e.g. rahul.sales"/>{edit.isNew&&<span className="hintline">Login ke liye: sirf small letters, numbers aur . _ @ - (space apne aap "." ban jaata hai)</span>}</label>
    <label>Full name<input value={edit.name} onChange={e=>setEdit(o=>({...o,name:e.target.value}))}/></label>
    <label>{edit.isNew?'Password *':'New password (leave blank to keep current)'}<input type="password" autoComplete="new-password" required={edit.isNew} minLength={edit.isNew||edit.password?6:undefined} value={edit.password} onChange={e=>setEdit(o=>({...o,password:e.target.value}))}/></label>
    <label>Role<select value={edit.role} onChange={e=>setEdit(o=>({...o,role:e.target.value}))}><option>User</option><option>Admin</option></select></label>
