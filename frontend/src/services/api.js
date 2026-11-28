@@ -1,0 +1,42 @@
+import schema from '../originalSchema.json';
+const URL=import.meta.env.VITE_API_URL||'/api';
+const NOT_CONFIGURED=/Configure GAS_API_URL/;
+const SESSION_ERR=/Please log in|Session expired|Account disabled/;
+const demoMessage='Server not connected yet - saving is disabled.';
+
+// ---- session (token + user) kept in localStorage ----
+const KEY='sg_session';
+export function getSession(){try{return JSON.parse(localStorage.getItem(KEY))||null}catch{return null}}
+export function setSession(s){if(s)localStorage.setItem(KEY,JSON.stringify(s));else localStorage.removeItem(KEY)}
+let onLogout=()=>{};
+export function onSessionEnd(fn){onLogout=fn}
+
+// Offline preview: lets the app render before the Google Sheet is connected.
+const DEMO_USER={username:'demo',name:'Demo (offline)',role:'Admin',modules:'*'};
+function demo(name){
+  if(name==='authStatus')return {hasUsers:true,demo:true};
+  if(name==='login'||name==='setupFirstAdmin')return {token:'demo',user:DEMO_USER};
+  if(name==='originalHealth')return Object.keys(schema).map(n=>({name:n,ok:true,writesEnabled:true}));
+  if(name==='originalList')return {rows:[]};
+  if(name==='usersList')return {users:[]};
+  if(name==='callHistory')return {calls:[]};
+  if(name==='aiAsk')return {answer:'(Offline preview) The AI Assistant answers once the server is connected and the OpenAI key is added.',model:'offline'};
+  if(name==='masterData')return {headers:[],lists:{}};
+  throw Error(demoMessage);
+}
+export async function call(name,arg){
+  let res,result;
+  const token=getSession()?.token;
+  try{res=await fetch(URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:name,payload:arg,token})});result=await res.json();}
+  catch(e){if(import.meta.env.DEV)return demo(name);throw e;}
+  if(!res.ok||!result.ok){
+    if(NOT_CONFIGURED.test(result.error||''))return demo(name);
+    if(SESSION_ERR.test(result.error||'')&&name!=='login'){setSession(null);onLogout(result.error);}
+    throw Error(result.error||'API request failed');
+  }
+  return result.data;
+}
+// Which modules (Dashboard + sheet names) the user may open.
+export function allowed(user,module){if(!user)return false;if(user.role==='Admin'||user.modules==='*')return true;const list=String(user.modules||'').split(',').map(x=>x.trim());const parent=schema[module]&&schema[module].parent;return list.includes(module)||Boolean(parent&&list.includes(parent))}
+export function readFile(file){return new Promise((ok,fail)=>{if(file.size>8*1024*1024)return fail(Error('File too large (max 8 MB)'));const r=new FileReader();r.onload=()=>ok({name:file.name,mimeType:file.type,data:String(r.result).split(',')[1]});r.onerror=()=>fail(Error('Could not read file'));r.readAsDataURL(file)})}
+export const uuid=()=>globalThis.crypto.randomUUID();

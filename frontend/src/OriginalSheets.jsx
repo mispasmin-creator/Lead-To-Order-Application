@@ -1,0 +1,41 @@
+import {React,useState,useEffect} from './runtime.js';
+import schema from './originalSchema.json';
+import {call,allowed} from './services/api.js';
+import {ORIGINAL_PAGES} from './routes/originalRegistry.js';
+import {Icon} from './components/Icon.jsx';
+// Pending work per step (same rule as the stage pages): Planned filled + Actual empty, or an open call tracker.
+const lc=v=>String(v||'').trim().toLowerCase();
+const isPending=(r,s)=>s.tracker?Boolean(r.values[s.tracker.after-1])&&!(lc(r.values[s.tracker.enquiry-1])==='yes'||lc(r.values[s.tracker.action-1])==='cancel'):Boolean(s.actual&&r.values[s.planned-1]&&!r.values[s.actual-1]);
+const stageCounts=(n,rows)=>schema[n].stages.map(s=>(s.actual||s.tracker)?rows.filter(r=>isPending(r,s)).length:null);
+import {Dashboard} from './components/Dashboard.jsx';
+import {UserManagement} from './components/UserManagement.jsx';
+import {AiAssistant} from './components/AiAssistant.jsx';
+
+export function OriginalSheets({user,onLogout}){
+ const isAdmin=user.role==='Admin';
+ const sheets=Object.keys(schema).filter(n=>allowed(user,n));
+ const canDash=allowed(user,'Dashboard'),canAi=allowed(user,'AI Assistant');
+ const [sheet,setSheet]=useState(sheets[0]||'Lead'),[view,setView]=useState(canDash?'dashboard':sheets.length?'sheet':'none'),[stage,setStage]=useState(0),[groups,setGroups]=useState(sheets.slice(0,1)),[health,setHealth]=useState(null),[error,setError]=useState(''),[checking,setChecking]=useState(false),[handoff,setHandoff]=useState(null),[note,setNote]=useState(''),[collapsed,setCollapsed]=useState(()=>localStorage.getItem('osb-collapsed')==='1');
+ const [counts,setCounts]=useState({}),[jumpId,setJumpId]=useState(null);
+ const onData=(n,rows)=>setCounts(c=>({...c,[n]:stageCounts(n,rows)}));
+ async function loadCounts(){const res=await Promise.allSettled(sheets.map(n=>call('originalList',{sheet:n})));const next={};res.forEach((r,i)=>{if(r.status==='fulfilled')next[sheets[i]]=stageCounts(sheets[i],r.value?.rows||[])});setCounts(c=>({...c,...next}))}
+ useEffect(()=>{loadCounts();const t=setInterval(loadCounts,180000);return()=>clearInterval(t)},[]);
+ const total=n=>(counts[n]||[]).reduce((a,b)=>a+(b||0),0);
+ const toggle=()=>setCollapsed(c=>{localStorage.setItem('osb-collapsed',c?'0':'1');return !c});
+ const Page=ORIGINAL_PAGES[sheet+':'+stage];
+ const goHandoff=h=>{if(!sheets.includes(h.sheet)){setNote('Saved. You do not have access to '+h.sheet+' - ask the admin to fill it.');return}setNote('');setSheet(h.sheet);setStage(0);setGroups(g=>{const k=schema[h.sheet].parent||h.sheet;return g.includes(k)?g:[...g,k]});setView('sheet');setHandoff(h)};
+ async function check(){setChecking(true);setError('');try{setHealth(await call('originalHealth'))}catch(e){setError(e.message)}finally{setChecking(false)}}
+ useEffect(()=>{check()},[]);
+ const badHealth=health&&health.filter(r=>!r.ok&&sheets.includes(r.name));
+ return <div className={"original-layout"+(collapsed?" collapsed":"")}><aside>
+  <div className="brand"><span className="bm logo"><img src="/logo.png" alt="Company logo"/></span><span className="bt">Sales Growth<small></small></span><button className="osb-toggle" title="Collapse / expand sidebar" onClick={toggle}><Icon name={collapsed?"right":"left"} size={15}/></button></div>
+  {canDash&&<button className={"group dashbtn"+(view==="dashboard"?" active":"")} onClick={()=>setView("dashboard")}><span className="ni"><Icon name="dashboard" size={14}/></span><span className="nl">Dashboard</span></button>}
+  {canAi&&<button className={"group dashbtn aibtn"+(view==="ai"?" active":"")} onClick={()=>setView("ai")}><span className="ni"><Icon name="ai" size={14}/></span><span className="nl">AI Assistant</span></button>}
+  {sheets.filter(n=>!schema[n].parent).map(n=>{const c=schema[n];const parts=sheets.filter(x=>schema[x].parent===n);const flow=[];c.stages.forEach((st,i)=>{flow.push({n,i,label:st.name,cnt:counts[n]&&counts[n][i]});parts.filter(x=>schema[x].after===i).forEach(x=>flow.push({n:x,i:0,label:schema[x].stages[0].name,cnt:0}))});parts.filter(x=>schema[x].after==null).forEach(x=>flow.push({n:x,i:0,label:schema[x].stages[0].name,cnt:0}));return <div key={n}><button className="group" onClick={()=>setGroups(g=>g.includes(n)?g.filter(x=>x!==n):[...g,n])}><span className="ni">{n[0]}</span><span className="nl">{n}</span>{total(n)>0&&<span className="cnt" title={total(n)+" pending"}>{total(n)}</span>}<span className="chev"><Icon name={groups.includes(n)?'down':'right'} size={12}/></span></button>{groups.includes(n)&&<div className="subnav flow">{flow.map((f,k)=><button className={view==='sheet'&&sheet===f.n&&stage===f.i?'active':''} key={f.n+':'+f.i} onClick={()=>{setSheet(f.n);setStage(f.i);setView('sheet')}}><span className="stepno">{k+1}</span><span className="sn">{f.label}</span>{f.cnt>0&&<span className="cnt">{f.cnt}</span>}</button>)}</div>}</div>})}
+  {isAdmin&&<button className={"group dashbtn userbtn"+(view==="users"?" active":"")} onClick={()=>setView("users")}><span className="ni"><Icon name="users" size={14}/></span><span className="nl">User Management</span></button>}
+  <div className="userbox"><span className="ni">{(user.name||user.username||'?')[0].toUpperCase()}</span><span className="nl"><b>{user.name||user.username}</b><small>{user.role}</small></span><button className="logout" title="Log out" onClick={onLogout}><Icon name="logout" size={15}/></button></div>
+ </aside><main>
+  <div className="sheet-health">{note&&<div className="error" role="alert">{note}</div>}{error&&<div className="error" role="alert">{error} <button onClick={check} disabled={checking}>{checking?'Checking…':'Retry'}</button></div>}{badHealth&&badHealth.length>0&&<div className="error" role="alert"><b>{badHealth.length} module(s) need attention</b>{badHealth.map(r=><div key={r.name}>{r.name}: {r.error}</div>)}<button onClick={check} disabled={checking}>{checking?'Checking…':'Check again'}</button></div>}</div>
+  {view==="users"&&isAdmin?<UserManagement/>:view==="ai"&&canAi?<AiAssistant user={user} onOpenRecord={(n,id)=>{if(!sheets.includes(n)){setNote('You do not have access to '+n+'.');return}setNote('');setSheet(n);setStage(0);setGroups(g=>{const k=schema[n].parent||n;return g.includes(k)?g:[...g,k]});setView('sheet');setJumpId({id,view:true})}}/>:view==="dashboard"&&canDash?<Dashboard only={sheets} goTo={(n,i)=>{setSheet(n);setStage(i);setGroups(g=>{const k=schema[n].parent||n;return g.includes(k)?g:[...g,k]});setView("sheet")}}/>:view==="sheet"&&sheets.includes(sheet)&&Page?<Page key={sheet+':'+stage} prefill={handoff&&handoff.sheet===sheet&&stage===0?handoff:null} onPrefillUsed={()=>setHandoff(null)} onHandoff={goHandoff} onData={onData} openId={jumpId} onOpened={()=>setJumpId(null)} onJump={(n,i,id)=>{if(!sheets.includes(n)){setNote('You do not have access to '+n+'.');return}setNote('');setSheet(n);setStage(i);setGroups(g=>{const k=schema[n].parent||n;return g.includes(k)?g:[...g,k]});setView('sheet');setJumpId(id)}} readOnly={health?!health.find(r=>r.name===sheet)?.ok:false}/>:<section><div className="pagehead"><div><h1>No modules assigned</h1><span className="sheetchip">Ask your administrator to give you access in User Management.</span></div></div></section>}
+ </main></div>
+}

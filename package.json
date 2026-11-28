@@ -1,0 +1,9 @@
+{
+  "name": "sales-growth-fms-v09",
+  "version": "9.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build"
+  }
+}

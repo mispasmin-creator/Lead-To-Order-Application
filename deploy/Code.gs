@@ -1,0 +1,647 @@
+// Sales Growth - Original Sheets API (Google Apps Script)
+// Setup: paste this file, Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone). Copy the /exec URL into frontend/.env.local as GAS_API_URL.
+// Works on the spreadsheet this script is attached to (Extensions > Apps Script). For a standalone script, set spreadsheetId below.
+const CFG = { spreadsheetId:'', tz:'Asia/Kolkata', driveFolderId:'1R00_56rY-oggQIaEbcwWm5asKsZXEwog', masterSheet:'Pasmin Master', loginSheet:'Login' };
+// Form-submit triggers have no "active" spreadsheet: setupVisitForm stores the id in Script Properties (SPREADSHEET_ID).
+function ss_(){return SpreadsheetApp.getActiveSpreadsheet()||SpreadsheetApp.openById(CFG.spreadsheetId||PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID'))}
+function jsonApi_(data){return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);}
+function doGet(e){const q=(e&&e.parameter)||{};
+ if(q['hub.mode']==='subscribe')return ContentService.createTextOutput(q['hub.verify_token']===waVerify_()?String(q['hub.challenge']||''):'forbidden'); // Meta webhook verification
+ return jsonApi_({ok:true,message:'Sales Growth JSON API',version:9});}
+let ME_=null; // logged-in user for the current request
+function doPost(e){try{
+ const p=JSON.parse(e.postData.contents);
+ if(p&&p.object==='whatsapp_business_account'){try{waWebhook_(p);}catch(x){console.log('WhatsApp webhook failed: '+x.message);}return jsonApi_({ok:true});} // button replies from salesmen
+ const open={authStatus,login,setupFirstAdmin};
+ if(Object.prototype.hasOwnProperty.call(open,p.action))return jsonApi_({ok:true,data:open[p.action](p.payload)});
+ const actions={originalHealth,originalList,originalSave,uploadFile,masterData,usersList,userSave,callHistory,aiAsk,waVisit};
+ if(!Object.prototype.hasOwnProperty.call(actions,p.action))throw Error('Unknown API action');
+ ME_=session_(p.token);
+ if((p.action==='usersList'||p.action==='userSave')&&ME_.role!=='Admin')throw Error('Admin access required');
+ if((p.action==='originalList'||p.action==='originalSave')&&!canSheet_(p.payload&&p.payload.sheet))throw Error('You do not have access to this module');
+ if(p.action==='aiAsk'&&!canSheet_('AI Assistant'))throw Error('You do not have access to the AI Assistant');
+ if(p.action==='callHistory'&&!canSheet_('Nbd Enquiry')&&!canSheet_('Nbd Call Tracker')&&!canSheet_('Campaign')&&!canSheet_('Followup for Shutdown'))throw Error('You do not have access to this module');
+ return jsonApi_({ok:true,data:actions[p.action](p.payload)});
+ }catch(err){return jsonApi_({ok:false,error:err.message||String(err)});}finally{ME_=null;}}
+// ---- Login / sessions: signed token (HMAC-SHA256), valid 12 hours; user is re-checked in the Login sheet on every request. ----
+function sessionKey_(){const pr=PropertiesService.getScriptProperties();let k=pr.getProperty('SESSION_KEY');if(!k){k=Utilities.getUuid()+Utilities.getUuid();pr.setProperty('SESSION_KEY',k);}return k;}
+function sign_(s){return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(s,sessionKey_()));}
+function findUser_(username){const s=login_(),last=s.getLastRow();if(last<2)return null;const v=s.getRange(2,1,last-1,6).getValues();const r=v.find(x=>String(x[0]).trim().toLowerCase()===String(username||'').trim().toLowerCase());return r?{username:String(r[0]).trim().toLowerCase(),hash:String(r[1]),name:String(r[2]),role:r[3]==='Admin'?'Admin':'User',modules:String(r[4]||''),active:String(r[5]).toLowerCase()!=='false'}:null;}
+function publicUser_(u){return {username:u.username,name:u.name,role:u.role,modules:u.role==='Admin'?'*':u.modules};}
+// Password in the Login sheet can be plain text (typed directly in the sheet) or a hash set from the app (sha256|salt|hash).
+function pwCheck_(pw,stored){stored=String(stored||'').trim();if(!stored||!pw)return false;const parts=stored.split('|');if(parts.length===3&&parts[0]==='sha256')return pwHash_(pw,parts[1])===stored;return pw===stored;}
+function makeToken_(u){const body=Utilities.base64EncodeWebSafe(JSON.stringify({u:u.username,exp:Date.now()+12*3600*1000}));return body+'.'+sign_(body);}
+function session_(token){const t=String(token||'').split('.');if(t.length!==2||sign_(t[0])!==t[1])throw Error('Please log in');const d=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(t[0])).getDataAsString());if(!d.exp||d.exp<Date.now())throw Error('Session expired. Please log in again');const u=findUser_(d.u);if(!u||!u.active)throw Error('Account disabled. Contact the administrator');return u;}
+// Parts of a module: access to the parent module includes them
+const SHEET_PARENT={'Running Kiln Inspection':'Campaign','Shutdown Inspection':'Campaign','Followup for Shutdown':'Campaign'};
+function canSheet_(sheet){if(!ME_)return false;if(ME_.role==='Admin')return true;const list=ME_.modules.split(',').map(x=>x.trim());return list.includes(String(sheet||''))||Boolean(SHEET_PARENT[sheet]&&list.includes(SHEET_PARENT[sheet]));}
+function authStatus(){const s=login_();return {hasUsers:s.getLastRow()>1};}
+function login(p){const u=findUser_(p&&p.username);Utilities.sleep(300);if(!u||!pwCheck_(String(p&&p.password||''),u.hash))throw Error('Wrong username or password');if(!u.active)throw Error('Account disabled. Contact the administrator');return {token:makeToken_(u),user:publicUser_(u)};}
+function setupFirstAdmin(p){const lock=LockService.getScriptLock();lock.waitLock(30000);try{if(login_().getLastRow()>1)throw Error('Setup already done. Please log in');}finally{lock.releaseLock();}userSave({isNew:true,username:p&&p.username,name:p&&p.name,password:p&&p.password,role:'Admin',modules:'*',active:true});return login(p);}
+const DIRECT_SCHEMA = {"Lead":{"group":"Lead Management","header":6,"width":25,"id":2,"prefix":"LD","timestamp":1,"stages":[{"name":"Leads Received","planned":null,"actual":null,"delay":null,"fields":[3,4,5,6,7,8,9,10]},{"name":"Update Details","planned":11,"actual":12,"delay":13,"fields":[14,15,16,17,18]},{"name":"Call Tracker","planned":null,"actual":null,"delay":null,"tracker":{"after":12,"action":19,"enquiry":21,"type":22,"next":24,"freq":25},"fields":[19,20,21,22,23,24]}],"headers":["Timestamp","Lead No.","Our Firm Name","Lead Received From","Name Of The Sales Person","Name Of The Company","Department","Location","Work Type","Project Size","Planned 1","Actual 1","Delay 1","Product Name","Name Of The Customer If Any","Contact No. If Any","Email No. If Any","Remrks","Next Action","Call Status","Enquiry Received","Enquiry Type","Call Remarks","Next Call Date","Call Frequency"],"required":[3,6],"firmColumn":3,"seq":"LE"},"Crr":{"group":"CRR Management","header":6,"width":32,"id":2,"prefix":"CRR","timestamp":1,"stages":[{"name":"Enquiry Received","planned":null,"actual":null,"delay":null,"fields":[3,4,5,6,7,8,9,10,11,12,13]},{"name":"Give Rates","planned":15,"actual":16,"delay":17,"fields":[18,19,20]},{"name":"Send Offer","planned":21,"actual":22,"delay":23,"fields":[24]},{"name":"Get Order","planned":25,"actual":26,"delay":27,"fields":[28]},{"name":"Order Not Received","planned":29,"actual":30,"delay":31,"fields":[32]}],"headers":["Timestamp","Enquiry Number","Firm Name","Party Names","Product Name","Qty","Department","When Required","Name Of The Sales Person","Order Received Parallelly with the enquiry ?","Need Price From Management","Last Order Received Date","Last Order Received Price","Status","Planned 1","Actual 1","Time Delay 1","Status 1","Rate Mgmt","Remarks From Mgmt","Planned 2","Actual 2","Time Delay 2","Status 2","Planned 3","Actual 3","Time Delay 3","Status 3","Planned 4","Actual 4","Time Delay 4","Status 4"],"required":[3,4,5,6],"firmColumn":3},"Nbd Enquiry":{"group":"NBD Management","header":6,"width":45,"id":2,"prefix":"NBD","timestamp":1,"stages":[{"name":"Enquiry","planned":null,"actual":null,"delay":null,"fields":[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]},{"name":"Follow Up With Customer","planned":33,"actual":34,"delay":35,"fields":[36,37],"call":{"status":36,"stage":37}},{"name":"Order Received","planned":38,"actual":39,"delay":40,"fields":[41]},{"name":"Order Not Received","planned":42,"actual":43,"delay":44,"fields":[45]}],"headers":["Timestamp","Enquiry No.","Product No.","Firm Name","Enquiry status","Type Of Enquiry","Location","Name Of Sales Person","Party Name","Department","Total Order Qty","Expected","When Required","Area Of Application","Upload File","Contact Person Name","Contact Person Mobile No.","Email Id","Lead Time For Convert In Order","Did The Above Enquiry Come From Nbd Outgoing Sheet","Offer No.","Product Names","Quetities","Uom","Proposal Amount 1","Proposal Remarks 1","Proposal Amount 2","Proposal Remarks 2","Proposal Amount 3","Proposal Remarks 3","G-mail","Status","Planned 1","Actual 1","Delay","Tracker Status","Current Stage","Planned 2","Actual 2","Delay 2","Status1","Planned 3","Actual 3","Delay 3","Status2"],"required":[4,9,22,23],"firmColumn":4},"Offer Fms":{"group":"Offer FMS","header":6,"width":33,"id":6,"prefix":"OFF","timestamp":1,"stages":[{"name":"Make Offer / Re-Offer","planned":null,"actual":null,"delay":null,"fields":[2,3,4,5,7,33]},{"name":"Get Rates & Attach Offer Letter","planned":8,"actual":9,"delay":10,"fields":[11]},{"name":"Accounts Approval","planned":12,"actual":13,"delay":14,"fields":[15,16]},{"name":"Sales Approval","planned":17,"actual":18,"delay":19,"fields":[20,21]},{"name":"Technical Discussion","planned":22,"actual":23,"delay":24,"fields":[25,26]},{"name":"Send Offer Letter","planned":27,"actual":28,"delay":29,"fields":[30,31,32]}],"headers":["Timestamp","Enquiry No.","Firm Name","Party Name","Stage","Offer Number","Mgmt Rate","Planned 1","Actual1","Delay 1","Offer Letter","Planned 3","Actual3","Delay","Status","Remarks","Planned 4","Actual4","Delay","Status2","Remarks2","Planned 5","Actual5","Delay","Status3","Remarks3","Planned 2","Actual2","Delay","Final Upload Offer Letter","Data Sheet Attachment","Re-Offer","Sale Person"],"required":[2,3,4],"firmColumn":3,"seq":"OFF","seqPad":3},"Nbd Call Tracker":{"group":"Call Tracker","header":2,"width":21,"id":1,"prefix":null,"timestamp":null,"stages":[{"name":"Call Tracker","planned":null,"actual":null,"delay":null,"fields":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]}],"headers":["Enquiry No.","No. Of Products","Firm Name","Party Name","Email Id","Lead Time For Convert in Order","Total Order Qty","Sales Person Name","Department","Location","Enquiry Date","Status","Current Stage","Last Date Of Call","What Did the Customer say","Next Date of Call","No. Of Calls Made","Order Recived","Tracker","Remarks","Next Date of Calls"],"required":[1,4],"firmColumn":3},"Customer Kyc":{"group":"Customer Management","header":6,"width":18,"id":1,"prefix":"Kyc","timestamp":null,"stages":[{"name":"Customer KYC","planned":null,"actual":null,"delay":null,"fields":[2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18],"editFields":[2,3,4,5,6,7,8,9,10]}],"headers":["Kyc Id","Party Name","Name Of The Sales Person","Contact Person","Contact Details","Designation","Business Potential","Customer Status","Frequency","Last Visit Date","History1","History2","History3","History4","History5","History6","History7","History8"],"required":[2],"seq":"Kyc","seqPad":3,"history":[11,12,13,14,15,16,17,18]},"Customer Visit":{"group":"Customer Management","header":6,"width":21,"id":2,"prefix":"VIS","timestamp":1,"stages":[{"name":"Plan Visit","planned":null,"actual":null,"delay":null,"fields":[3,4]},{"name":"Customer Visit","planned":5,"actual":6,"delay":7,"fields":[8,9,10,11,12,13,14,15,16]},{"name":"Visit Review","planned":17,"actual":18,"delay":19,"fields":[20,21],"sendBack":{"status":20,"to":1}}],"headers":["Timestamp","Visit No.","Party Name","Name Of The Sales Person","Planned 1","Actual1","Delay 1","Gate Pass Photo","Visit Location","Person Met","Designation / Post","Upcoming Requirements","Factory Condition","Existing Refractory Vendor","Visit Date","Remarks / Additional Information","Planned2","Actual2","Delay2","Status","Remark"],"required":[3,4],"seq":"VIS","seqPad":3},"Campaign":{"group":"Campaign Life FMS","header":6,"width":31,"id":2,"prefix":"CN","timestamp":1,"stages":[{"name":"Company Visit","planned":null,"actual":null,"delay":null,"fields":[3,4,5,6,7,8]},{"name":"Running Kiln Inspection","planned":9,"actual":10,"delay":11,"fields":[12,13,14,15,16]},{"name":"Take Shutdown Date","planned":17,"actual":18,"delay":19,"fields":[20,21,22],"call":{"close":20,"next":22}},{"name":"Shutdown Inspection","planned":23,"actual":24,"delay":25,"fields":[26,27]},{"name":"Restart the Process","planned":28,"actual":29,"delay":31,"fields":[30]}],"headers":["Time Stamp","Service Order No.","Name Of The Company","Date Of Campaign Starting","Campaign No.","Size Of Kiln","Kiln No.","Name of Inspection Incharge","Planned","Actual","Delay","No. of days since kiln start","Expected Shutdown date","Inspector Incharge","Avg. Temp. Of kiln","Avg Thickness of kiln","Planned","Actual","Time Delay","Shut Down Date","Status","Next Call Date","Planned","Actual","Delay","Inspector Incharge","Campaign Starting Date","Planned","Actual","Status","Delay"],"required":[3,4,5,7,8],"seq":"CN","seqPad":3},"Shutdown Inspection":{"group":"Campaign Life FMS","header":1,"width":26,"id":2,"prefix":null,"timestamp":1,"stages":[{"name":"Shutdown Inspection Details","planned":null,"actual":null,"delay":null,"fields":[2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26]}],"headers":["Timestamps","Service Order No","Name Of The Company","What","Inspection Date","Name Of Inspection Incharge","","Distances Between Refractory Zone 1 (mm)","Distances Between Refractory Zone 2 (mm)","Distances Between Refractory Zone 3 (mm)","Distances Between Refractory Zone 4 (mm)","Distances Between Refractory Zone 5 (mm)","Distances Between Refractory Zone 6 (mm)","Distances Between Refractory Zone 7 (mm)","Distances Between Refractory Zone 8 (mm)","Distances Between Refractory Zone 9 (mm)","Photo Zone 1","Photo Zone 2","Photo Zone 3","Photo Zone 4","Photo Zone 5","Photo Zone 6","Photo Zone 7","Photo Zone 8","Photo Zone 9","Campaign Starting Date"],"required":[2,3,5]},"Running Kiln Inspection":{"group":"Campaign Life FMS","header":1,"width":21,"id":1,"prefix":null,"timestamp":null,"stages":[{"name":"Running Kiln Inspection Details","planned":null,"actual":null,"delay":null,"fields":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]}],"headers":["Service Order","Party Name","Kiln No. & Size","Campaign No.","Campaign Start Date","Name of Inspector Incharge","Inner Temperature of Kiln (°C)","Expected Shutdown Date","No. of Days Since Kiln Start","Campaign Life Format Slip","Photo of Inner Temp Reading","Zone 1","Zone 2","Zone 3","Zone 4","Zone 5","Zone 6","Zone 7","Zone 8","Zone 9","Average Outer Shell Temperature"],"required":[1,2,4]},"Followup for Shutdown":{"group":"Campaign Life FMS","header":1,"width":8,"id":2,"prefix":null,"timestamp":1,"stages":[{"name":"Shutdown Follow-up","planned":null,"actual":null,"delay":null,"fields":[2,3,4,5,6,7,8]}],"headers":["Date & Time","Order No.","Party Name","Person Called","Designation","Mobile","Shut Down Date Given","Expected / Next Date"],"required":[2,3]},"Order Not Received":{"group":"Lost Order Management","header":6,"width":65,"id":2,"prefix":"CASE","timestamp":1,"stages":[{"name":"Lost Order","planned":null,"actual":null,"delay":null,"fields":[3,4,5,6,7,8,9,10,11,12,13,14,15,16]},{"name":"Request Sample","planned":17,"actual":28,"delay":29,"fields":[18,19,20,21,22,23,24,25,26,27]},{"name":"Sample Received","planned":30,"actual":37,"delay":null,"fields":[31,32,33,34,35,36]},{"name":"Test 1","planned":38,"actual":49,"delay":50,"fields":[39,40,41,42,43,44,45,46,47,48]},{"name":"Test 2","planned":51,"actual":61,"delay":null,"fields":[52,53,54,55,56,57,58,59,60]},{"name":"Management Action","planned":62,"actual":64,"delay":65,"fields":[63]}],"headers":["Timestamp","Case ID","Enquiry No Of FMS","Firm Name","Name Of Company","Product Name","Qty","Name Of FMS","Total Enquiry Value","Given To Whom","Rate","Why Us Not Received Order","Have To Take Sample ?","Status","Category","Loss Reason","Planned 2","Sample Code","Sample Name","Qty Needed","Source Type","Source Location","Responsible Person","Expected Date","Priority","Request Notes","Requested By","Actual 2","Delay 2","Planned 3","Received By","Received Qty","Condition","Condition Notes","Photo Link","Receive Remarks","Actual 3","Planned 4","Tested By","Test Status","Date of Test","WC Percentage %","Initial Setting Time","Attachment Links","Final Setting Time","Flow Of Material","What To Be Mixed","Sieve Analysis","Actual 4","Delay","Planned 5","Tested By 1","Date of Test 1","Test Status 1","PLC at 1100°C","CCS at 1100°C","BD at 1100°C","CCS at 100°C","BD at 110°C","Test Remark","Actual 5","Planned 6","Remark 6","Actual 6","Delay 6"],"required":[3,4,5,12,13],"firmColumn":4}};
+// ---- User Management ("Login" sheet). Passwords are stored as salted SHA-256 hashes, never as plain text. ----
+const LOGIN_HEADERS=['Username','Password','Name','Role','Modules','Active','Updated At'];
+function login_(){const ss=ss_();let s=ss.getSheetByName(CFG.loginSheet);if(!s){s=ss.insertSheet(CFG.loginSheet);s.getRange(1,1,1,LOGIN_HEADERS.length).setValues([LOGIN_HEADERS]).setFontWeight('bold').setBackground('#2f9e6b').setFontColor('#ffffff');s.setFrozenRows(1);}return s;}
+function pwHash_(pw,salt){salt=salt||Utilities.getUuid().replace(/-/g,'').slice(0,16);const d=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,salt+':'+pw,Utilities.Charset.UTF_8);return ['sha256',salt,Utilities.base64EncodeWebSafe(d)].join('|');}
+function usersList(){const s=login_(),last=s.getLastRow();if(last<2)return {users:[]};const v=s.getRange(2,1,last-1,7).getDisplayValues();return {users:v.map((r,i)=>({row:i+2,username:r[0],hasPassword:Boolean(r[1]),name:r[2],role:r[3]||'User',modules:r[4],active:String(r[5]).toLowerCase()!=='false',updatedAt:r[6]})).filter(u=>u.username)};}
+function userSave(p){if(!p)throw Error('Missing data');const username=String(p.username||'').trim().toLowerCase();if(!/^[a-z0-9._@-]{3,60}$/.test(username))throw Error('Username: 3-60 characters (letters, numbers, . _ @ -)');const role=['Admin','User'].includes(p.role)?p.role:'User';const modules=Array.isArray(p.modules)?p.modules.map(String).join(', '):String(p.modules||'');if(role!=='Admin'&&!modules)throw Error('Select at least one module');if(ME_&&username===ME_.username&&(role!=='Admin'||p.active===false))throw Error('You cannot remove your own admin access');const lock=LockService.getScriptLock();lock.waitLock(30000);try{const s=login_(),last=s.getLastRow();const names=last>1?s.getRange(2,1,last-1,1).getDisplayValues().map(r=>String(r[0]).trim().toLowerCase()):[];const idx=names.indexOf(username);const isNew=idx<0;if(isNew&&!p.isNew)throw Error('User not found');if(!isNew&&p.isNew)throw Error('Username already exists');const pw=String(p.password||'');if((isNew||pw)&&pw.length<6)throw Error('Password: at least 6 characters');const row=isNew?last+1:idx+2;const old=isNew?['','']:s.getRange(row,1,1,2).getValues()[0];s.getRange(row,1,1,7).setValues([[username,pw?pwHash_(pw):old[1],String(p.name||'').trim(),role,role==='Admin'?'*':modules,p.active!==false,new Date()]]);s.getRange(row,7).setNumberFormat('MM/dd/yyyy HH:mm:ss');SpreadsheetApp.flush();return {row,username};}finally{lock.releaseLock();}}
+/** Dropdown lists from the master sheet: row 1 = headers, each column = one list (blank/duplicate values skipped). */
+function masterData(){const s=ss_().getSheetByName(CFG.masterSheet);if(!s)throw Error('Data not found: '+CFG.masterSheet);const v=s.getDataRange().getDisplayValues();const headers=(v[0]||[]).map(h=>String(h).trim());const lists={};headers.forEach((h,c)=>{if(!h)return;const seen=new Set(),out=[];for(let r=1;r<v.length;r++){const x=String(v[r][c]).trim();if(x&&!seen.has(x.toLowerCase())){seen.add(x.toLowerCase());out.push(x);}}lists[h]=out;});return {headers,lists};}
+/** Run once from the editor: adds the Lead call-tracker headers (columns S-Y, header row 6) if they are blank. */
+function setupLeadCallTracker(){const c=DIRECT_SCHEMA.Lead,s=ss_().getSheetByName('Lead');if(!s)throw Error('Data not found: Lead');if(s.getMaxColumns()<c.width)s.insertColumnsAfter(s.getMaxColumns(),c.width-s.getMaxColumns());const r=s.getRange(c.header,19,1,7),cur=r.getDisplayValues()[0];if(cur.some(x=>String(x).trim()))throw Error('Lead S6:Y6 already has text: '+cur.join(' | ')+'. Check before overwriting.');r.setValues([c.headers.slice(18,25)]).setFontWeight('bold');return 'Lead call tracker headers added';}
+/** Run once from the editor (select authorizeDrive > Run) to grant Drive access. */
+function authorizeDrive(){return DriveApp.getFolderById(CFG.driveFolderId).getName();}
+/** Saves an uploaded file in the Drive folder and returns its link. p = {name, mimeType, data(base64)} */
+function uploadFile(p){
+ if(!p||!p.data||!p.name)throw Error('File missing');
+ if(String(p.data).length>14000000)throw Error('File too large (max about 10 MB)');
+ const safe=String(p.name).replace(/[\/:*?"<>|]+/g,'_').slice(0,120);
+ const blob=Utilities.newBlob(Utilities.base64Decode(p.data),p.mimeType||'application/octet-stream',Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd-HHmmss')+'-'+safe);
+ const file=DriveApp.getFolderById(CFG.driveFolderId).createFile(blob);
+ try{file.setSharing(DriveApp.Access.ANYONE_WITH_LINK,DriveApp.Permission.VIEW);}catch(e){}
+ return {url:file.getUrl(),id:file.getId(),name:file.getName()};
+}
+function direct_sheet_(n){const s=ss_().getSheetByName(n), c=DIRECT_SCHEMA[n];if(!s)throw Error('Data not found: '+n);const normalize=x=>String(x).replace(/\s+/g,' ').trim().toLowerCase();const actual=s.getRange(c.header,1,1,c.width).getDisplayValues()[0];const differences=c.headers.map((h,i)=>normalize(h)===normalize(actual[i])?null:'column '+(i+1)+': expected '+h+', found '+actual[i]).filter(Boolean);if(differences.length)throw Error('Column layout changed in '+n+' ('+differences.slice(0,3).join('; ')+'). Please contact the administrator.');return s;}
+function checkOriginalSheets(){Object.keys(DIRECT_SCHEMA).forEach(n=>console.log(n+': '+direct_sheet_(n).getLastRow()));}
+function direct_hash_(values){return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(values)));}
+function direct_list_(n){const c=DIRECT_SCHEMA[n],s=direct_sheet_(n),last=s.getLastRow();const headers=s.getRange(c.header,1,1,c.width).getDisplayValues()[0];if(last<=c.header)return {headers,rows:[]};const vals=s.getRange(c.header+1,1,last-c.header,c.width).getDisplayValues();const raw=s.getRange(c.header+1,1,last-c.header,c.width).getValues();return {headers,rows:vals.map((v,i)=>({row:c.header+1+i,values:v,revision:direct_hash_(v),planned: Object.fromEntries(c.stages.filter(x=>x.planned).map(x=>[x.planned,raw[i][x.planned-1] instanceof Date?raw[i][x.planned-1].toISOString():null]))})).filter(r=>r.values[c.id-1])};}
+/** Highest number already used for a sequential ID like LE-12 (runs inside the script lock, so two users never get the same number). */
+function direct_maxSeq_(s,c){const last=s.getLastRow();if(last<=c.header)return 0;const re=new RegExp('^'+c.seq+'-([0-9]+)$','i');return s.getRange(c.header+1,c.id,last-c.header,1).getDisplayValues().reduce((m,x)=>{const k=String(x[0]).trim().match(re);return k?Math.max(m,Number(k[1])):m},0);}
+// ---- Planned dates = formulas in the sheet: Planned = previous step's Actual + 1 day ({r} = row number).
+// Branches follow the flow: e.g. CRR "Order Not Received" only when Status 3 says so, Offer technical step only after both approvals.
+const PLANNED_FX={
+ 'Lead':{11:'=IF(A{r}="","",A{r}+1)'},
+ 'Crr':{15:'=IF(OR(A{r}="",J{r}="Yes",K{r}="No"),"",A{r}+1)',21:'=IF(P{r}<>"",P{r}+1,IF(AND(A{r}<>"",K{r}="No",J{r}<>"Yes"),A{r}+1,""))',25:'=IF(V{r}="","",V{r}+1)',29:'=IF(AND(Z{r}<>"",AB{r}="Order Not Received"),Z{r}+1,"")'},
+ 'Nbd Enquiry':{33:'=IF(A{r}="","",A{r}+1)',38:'=IF(AND(AH{r}<>"",AJ{r}="Order Received"),AH{r}+1,"")',42:'=IF(AND(AH{r}<>"",AJ{r}="No"),AH{r}+1,"")'},
+ 'Offer Fms':{8:'=IF(A{r}="","",A{r}+1)',12:'=IF(I{r}="","",I{r}+1)',17:'=IF(I{r}="","",I{r}+1)',22:'=IF(AND(M{r}<>"",R{r}<>"",O{r}="Approved",T{r}="Approved"),MAX(M{r},R{r})+1,"")',27:'=IF(AND(W{r}<>"",Y{r}="Approved"),W{r}+1,"")'},
+ 'Customer Visit':{17:'=IF(F{r}="","",F{r}+1)'}, // Planned 1 (col E) is the KYC next-visit date, set by the system
+ 'Campaign':{9:'=IF(A{r}="","",A{r}+1)',17:'=IF(J{r}="","",J{r}+1)',23:'=IF(R{r}="","",R{r}+1)',28:'=IF(X{r}="","",X{r}+1)'},
+ 'Order Not Received':{17:'=IF(AND(A{r}<>"",M{r}="Yes"),A{r}+1,"")',30:'=IF(AB{r}="","",AB{r}+1)',38:'=IF(AK{r}="","",AK{r}+1)',51:'=IF(AW{r}="","",AW{r}+1)',62:'=IF(BI{r}<>"",BI{r}+1,IF(AND(A{r}<>"",M{r}="No"),A{r}+1,""))'}
+};
+function fx_(sheet,col){return Boolean(PLANNED_FX[sheet]&&PLANNED_FX[sheet][col]);}
+function tomorrow_(){return new Date(Date.now()+86400000);}
+function setPlannedFormulas_(sheet,s,row){const m=PLANNED_FX[sheet];if(!m)return;Object.keys(m).forEach(col=>{const cell=s.getRange(row,Number(col));cell.setFormula(m[col].split('{r}').join(String(row)));cell.setNumberFormat('MM/dd/yyyy HH:mm:ss');});}
+/** Run once from the editor (select applyPlannedFormulas > Run): puts the planned formulas into every existing record row (replaces typed planned dates). */
+function applyPlannedFormulas(){const out=[];Object.keys(PLANNED_FX).forEach(n=>{const c=DIRECT_SCHEMA[n],s=direct_sheet_(n),last=s.getLastRow();let k=0;if(last>c.header){const ids=s.getRange(c.header+1,c.id,last-c.header,1).getDisplayValues();ids.forEach((x,i)=>{if(String(x[0]).trim()){setPlannedFormulas_(n,s,c.header+1+i);k++;}});}out.push(n+': '+k);});SpreadsheetApp.flush();const msg='Planned formulas applied -> '+out.join(', ');console.log(msg);return msg;}
+function direct_safe_(v){if(typeof v!=='string'&&typeof v!=='number')throw Error('Invalid value');if(typeof v==='string'&&/^[=+@-]/.test(v))return "'"+v;return v;}
+function direct_date_(v){const d=new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v||'')?v+':00+05:30':v);if(!v||isNaN(d.getTime()))throw Error('Valid planned date required');return d;}
+function direct_save_(p){const c=DIRECT_SCHEMA[p.sheet],s=direct_sheet_(p.sheet),i=Number(p.stage),stage=c.stages[i];if(!Number.isInteger(i)||!stage)throw Error('Unknown stage');const create=!p.row;if(create&&i!==0)throw Error('Create initial record first');const row=create?Math.max(c.header+1,s.getLastRow()+1):Number(p.row);if(!Number.isInteger(row)||row<=c.header||(!create&&row>s.getLastRow()))throw Error('Invalid row');if(row>s.getMaxRows())s.insertRowsAfter(s.getMaxRows(),row-s.getMaxRows());const range=s.getRange(row,1,1,c.width),current=range.getDisplayValues()[0],raw=range.getValues()[0],formulas=range.getFormulas()[0];if(!create&&(!current[c.id-1]||direct_hash_(current)!==p.revision))throw Error('Record changed; refresh and retry');if(!create&&!stage.actual&&!stage.tracker&&!stage.editFields)throw Error('Editing saved records is not allowed');if(!create&&stage.actual&&current[stage.actual-1])throw Error('Stage already completed');if(!create&&stage.actual&&!current[stage.planned-1])throw Error('This step is not open yet - complete the previous step first');if(p.sheet==='Offer Fms'&&i===5&&String(current[24]).toLowerCase()!=='approved')throw Error('Technical approval required');if(p.sheet==='Offer Fms'&&i===4&&(!current[12]||!current[17]||String(current[14]).toLowerCase()!=='approved'||String(current[19]).toLowerCase()!=='approved'))throw Error('Both Accounts and Sales approvals required');const writes={};const fields=p.fields||{};const callHas=Boolean(stage.call&&p.call&&Object.values(p.call).some(v=>String(v||'').trim()));if(!Object.values(fields).some(v=>String(v).trim())&&!callHas)throw Error('Enter record details');if(i===0){c.required.forEach(k=>{if(!String(fields[k]??current[k-1]??'').trim())throw Error(c.headers[k-1]+' is required');});}Object.keys(fields).forEach(k=>{const col=Number(k);if(!stage.fields.includes(col))throw Error('Field not allowed: '+k);if(create||String(fields[k])!==current[col-1])writes[col]=direct_safe_(fields[k]);});const callOpen=!create&&Boolean(stage.call)&&(stage.call.close?!String(writes[stage.call.close]??current[stage.call.close-1]??'').trim():!['no','order received'].includes(String(writes[stage.call.status]??current[stage.call.status-1]).trim().toLowerCase()));const callNext=stage.call&&stage.call.next?String(writes[stage.call.next]??current[stage.call.next-1]??'').trim():String((p.call&&p.call.next)||'').trim();if(callOpen&&!callNext)throw Error(stage.call.close?'Enter Next Call Date, or the Shut Down Date given by the customer':'Enter Next Date of Call, or set Tracker Status to Order Received / No to close');
+const sendBack=!create&&Boolean(stage.sendBack)&&String(writes[stage.sendBack.status]??current[stage.sendBack.status-1]).trim().toLowerCase()==='send back';
+if(create){if(c.prefix){if(typeof p.requestId!=='string'||!/^[-a-zA-Z0-9]{12,100}$/.test(p.requestId))throw Error('Request ID required');if(c.seq){const done=CacheService.getScriptCache().get('req:'+p.requestId);if(done)return JSON.parse(done);writes[c.id]=c.seq+'-'+String(direct_maxSeq_(s,c)+1).padStart(c.seqPad||0,'0');}else{writes[c.id]=c.prefix+'-'+p.requestId.replace(/-/g,'').slice(0,20).toUpperCase();const existing=direct_list_(p.sheet).rows.find(r=>r.values[c.id-1]===writes[c.id]);if(existing)return {row:existing.row,id:writes[c.id],duplicate:true}};}else if(!String(fields[c.id]||'').trim())throw Error('Reference required');if(c.timestamp)writes[c.timestamp]=new Date();let first=c.stages[1];if(p.sheet==='Crr'){if(String(fields[10]).toLowerCase()==='yes')first=null;else if(String(fields[11]).toLowerCase()==='no')first=c.stages[2];writes[14]=String(fields[10]).trim().toLowerCase()==='yes'?'Order Received':'Open';}if(p.sheet==='Order Not Received'){const take=String(fields[13]).trim().toLowerCase();if(!['yes','no'].includes(take))throw Error('Sample requirement must be Yes or No');if(take==='no')first=c.stages[5];}if(first?.planned&&!formulas[first.planned-1]&&!fx_(p.sheet,first.planned)){writes[first.planned]=tomorrow_();}}else if(sendBack){const prev=c.stages[stage.sendBack.to];if(formulas[prev.actual-1])throw Error('Cannot send back: column '+prev.actual+' has a formula');writes[prev.actual]='';if(prev.delay&&!formulas[prev.delay-1])writes[prev.delay]='';}else if(stage.actual&&!callOpen){const now=new Date();const planned=raw[stage.planned-1];writes[stage.actual]=now;if(stage.delay&&!formulas[stage.delay-1]&&planned instanceof Date)writes[stage.delay]=Math.max(0,(now-planned)/86400000);let next=c.stages[i+1];const approved=(col)=>String(writes[col]??current[col-1]).trim().toLowerCase()==='approved';
+if(p.sheet==='Offer Fms'){
+ if(i===1){[12,17].forEach(k=>{if(!formulas[k-1]&&!current[k-1])writes[k]=tomorrow_();});next=null;}
+ if(i===2||i===3){const statusCol=i===2?15:20;if(!['approved','rejected'].includes(String(writes[statusCol]??current[statusCol-1]).trim().toLowerCase()))throw Error('Status must be Approved or Rejected');next=approved(15)&&approved(20)?c.stages[4]:null;}
+ if(i===4){if(!['approved','rejected'].includes(String(writes[25]??current[24]).trim().toLowerCase()))throw Error('Status must be Approved or Rejected');if(!approved(25))next=null;}
+}
+if(p.sheet==='Crr'&&i===3){const outcome=String(writes[28]??current[27]).trim().toLowerCase();if(!['order received','order not received'].includes(outcome))throw Error('Status must be Order Received or Order Not Received');if(outcome==='order received')next=null;writes[14]=outcome==='order received'?'Order Received':'Order Not Received';} // CRR Status (col N) is set by the app
+if(p.sheet==='Nbd Enquiry'&&i===1){const outcome=String(writes[36]??current[35]).trim().toLowerCase();if(outcome==='no')next=c.stages[3];else if(outcome!=='order received')next=null;}
+if(p.sheet==='Nbd Enquiry'&&i===2)next=null;
+if(next?.planned&&!current[next.planned-1]&&!formulas[next.planned-1]&&!fx_(p.sheet,next.planned)){writes[next.planned]=tomorrow_();}}
+
+// Repeating call tracker (Lead): log each call; Next Call Date bumps the call count; Enquiry Received = Yes or Next Action = Cancel closes it.
+if(stage.tracker&&!create){const t=stage.tracker,val=col=>String(writes[col]??current[col-1]??'').trim().toLowerCase();if(!current[t.after-1])throw Error('Complete Update Details first');if(String(current[t.enquiry-1]).trim().toLowerCase()==='yes'||String(current[t.action-1]).trim().toLowerCase()==='cancel')throw Error('Call tracking already closed for this lead');const closing=val(t.enquiry)==='yes'||val(t.action)==='cancel';if(val(t.enquiry)==='yes'&&!['crr','nbd'].includes(val(t.type)))throw Error('Choose Enquiry Type (CRR or NBD)');if(!closing&&!String(writes[t.next]??'').trim())throw Error('Enter Next Call Date');if(/^\d{4}-\d{2}-\d{2}$/.test(String(writes[t.next]||'')))writes[t.next]=new Date(writes[t.next]+'T10:00:00+05:30');if(writes[t.next])writes[t.freq]=(Number(current[t.freq-1])||0)+1;}
+// Change history (Customer KYC): every update writes "#N | date | user | Field: old -> new" into the next empty History column.
+// When all History columns are full, the oldest entry is dropped and the rest move left, so the latest changes are always kept; #N keeps the total count.
+if(!create&&c.history){const hist=c.history;Object.keys(writes).forEach(k=>{if(hist.includes(Number(k)))delete writes[k];});const changed=Object.keys(writes).map(Number).filter(k=>stage.fields.includes(k));
+ if(changed.length){const prev=hist.map(k=>current[k-1]).filter(x=>String(x).trim());const lastNo=prev.length?Number((String(prev[prev.length-1]).match(/^#([0-9]+)/)||[])[1])||prev.length:0;
+  const who=ME_?ME_.username:'';const entry='#'+(lastNo+1)+' | '+Utilities.formatDate(new Date(),CFG.tz,'dd/MM/yyyy HH:mm')+(who?' | '+who:'')+' | '+changed.map(k=>c.headers[k-1]+': '+(String(current[k-1]).trim()||'(blank)')+' -> '+(String(writes[k]).replace(/^'/,'').trim()||'(blank)')).join('; ');
+  const vals=prev.concat([entry]).slice(-hist.length);hist.forEach((k,i)=>{const v=vals[i]||'';if(v!==current[k-1])writes[k]=direct_safe_(v);});}}
+// Planned/Delay cells that hold sheet formulas are never written: the sheet formula fills the next Planned once Actual is saved. Other formula cells are protected too.
+Object.keys(writes).forEach(k=>{if(formulas[Number(k)-1])throw Error('Cannot overwrite formula in column '+k);});Object.keys(writes).forEach(k=>{const cell=s.getRange(row,Number(k));cell.setValue(writes[k]);if(writes[k] instanceof Date)cell.setNumberFormat('MM/dd/yyyy HH:mm:ss');else if(Number(k)===stage.delay)cell.setNumberFormat('[h]:mm:ss');});if(create)setPlannedFormulas_(p.sheet,s,row);SpreadsheetApp.flush();const result={row,id:s.getRange(row,c.id).getDisplayValue()};if(create&&c.seq)CacheService.getScriptCache().put('req:'+p.requestId,JSON.stringify(result),3600);return result;}
+
+function originalHealth(){const enabled=true;return Object.keys(DIRECT_SCHEMA).map(n=>{try{const c=DIRECT_SCHEMA[n],sh=direct_sheet_(n);return {name:n,ok:true,writesEnabled:enabled,headers:sh.getRange(c.header,1,1,c.width).getDisplayValues()[0]};}catch(e){return {name:n,ok:false,error:e.message,writesEnabled:enabled};}});}
+function originalList(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');return direct_list_(p.sheet);}
+function originalSave(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');const lock=LockService.getScriptLock();lock.waitLock(30000);try{const res=direct_save_(p);if(!res.duplicate){visitAfterSave_(p,res);if(p.sheet==='Nbd Enquiry'&&Number(p.stage)===1)nbdAfterCall_(p,res);if(p.sheet==='Campaign')campaignAfterSave_(p,res);}return res;}finally{lock.releaseLock();}}
+
+// ---- KYC -> Customer Visit automation --------------------------------------
+// Next Visit Date = KYC "Last Visit Date" + "Frequency" (days).
+// * Saving a KYC creates (or re-dates) one open visit for that party in "Customer Visit" (Plan Visit done, "Customer Visit" step pending on that date).
+// * Completing the "Customer Visit" step writes the visit date back to KYC "Last Visit Date", which schedules the next visit.
+const KYC_={sheet:'Customer Kyc',id:1,party:2,person:3,freq:9,last:10};
+const VISIT_={sheet:'Customer Visit',ts:1,id:2,party:3,person:4,planned:5,actual:6,visitDate:15};
+// Accepts a real date cell, or text like 2.11.26 / 02-11-2026 / 02/11/2026 (day first), or ISO.
+function parseDayFirst_(raw,disp){if(raw instanceof Date&&!isNaN(raw))return raw;const s=String(disp||raw||'').trim();if(!s)return null;const m=s.match(/^([0-9]{1,2})[.\/-]([0-9]{1,2})[.\/-]([0-9]{2,4})$/);if(m){let y=Number(m[3]);if(y<100)y+=2000;const d=new Date(y,Number(m[2])-1,Number(m[1]),10,0,0);return d.getMonth()===Number(m[2])-1?d:null;}const t=Date.parse(s);return isNaN(t)?null:new Date(t);}
+const sameParty_=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCase();
+// Create or update the open visit for one KYC row (values = display row, raw = raw row).
+function scheduleVisit_(values,raw){const freq=Number(String(values[KYC_.freq-1]).trim()),last=parseDayFirst_(raw[KYC_.last-1],values[KYC_.last-1]),party=String(values[KYC_.party-1]).trim();
+ if(!party||!last||!(freq>0))return null;
+ const next=new Date(last.getTime()+freq*86400000);const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),lastRow=s.getLastRow();
+ if(lastRow>c.header){const v=s.getRange(c.header+1,1,lastRow-c.header,c.width).getDisplayValues(),f=s.getRange(c.header+1,VISIT_.planned,lastRow-c.header,1).getFormulas();
+  for(let i=0;i<v.length;i++){if(v[i][VISIT_.id-1]&&sameParty_(v[i][VISIT_.party-1],party)&&!v[i][VISIT_.actual-1]){ // open visit already there -> just keep its date in sync
+    if(!f[i][0]){const cell=s.getRange(c.header+1+i,VISIT_.planned);cell.setValue(next).setNumberFormat('MM/dd/yyyy HH:mm:ss');}return {row:c.header+1+i,updated:true,next};}}}
+ const row=Math.max(c.header+1,lastRow+1),no=c.seq+'-'+String(direct_maxSeq_(s,c)+1).padStart(c.seqPad||0,'0');
+ s.getRange(row,1,1,5).setValues([[new Date(),no,party,String(values[KYC_.person-1]||'').trim(),next]]);
+ s.getRange(row,VISIT_.ts).setNumberFormat('MM/dd/yyyy HH:mm:ss');s.getRange(row,VISIT_.planned).setNumberFormat('MM/dd/yyyy HH:mm:ss');
+ return {row,id:no,created:true,next};}
+function visitAfterSave_(p,res){
+ if(p.sheet===KYC_.sheet){const s=direct_sheet_(KYC_.sheet),r=s.getRange(res.row,1,1,DIRECT_SCHEMA[KYC_.sheet].width);const sv=scheduleVisit_(r.getDisplayValues()[0],r.getValues()[0]);SpreadsheetApp.flush();if(sv&&sv.created)waNewVisit_(sv.row);return;}
+ if(p.sheet===VISIT_.sheet&&Number(p.stage)===1){ // visit done -> update KYC Last Visit Date -> next visit
+  const vs=direct_sheet_(VISIT_.sheet),vr=vs.getRange(res.row,1,1,DIRECT_SCHEMA[VISIT_.sheet].width),vv=vr.getDisplayValues()[0],vraw=vr.getValues()[0];
+  if(!vv[VISIT_.actual-1])return;const when=parseDayFirst_(vraw[VISIT_.visitDate-1],vv[VISIT_.visitDate-1])||parseDayFirst_(vraw[VISIT_.actual-1],vv[VISIT_.actual-1])||new Date();
+  const kc=DIRECT_SCHEMA[KYC_.sheet],ks=direct_sheet_(KYC_.sheet),kl=ks.getLastRow();if(kl<=kc.header)return;
+  const kv=ks.getRange(kc.header+1,1,kl-kc.header,kc.width).getDisplayValues();const i=kv.findIndex(x=>x[KYC_.id-1]&&sameParty_(x[KYC_.party-1],vv[VISIT_.party-1]));if(i<0)return;
+  const krow=kc.header+1+i,old=kv[i][KYC_.last-1],nice=Utilities.formatDate(when,CFG.tz,'dd/MM/yyyy');
+  ks.getRange(krow,KYC_.last).setValue(when).setNumberFormat('dd/MM/yyyy');
+  if(kc.history){const hist=kc.history,prev=hist.map(k=>kv[i][k-1]).filter(x=>String(x).trim());const n=prev.length?Number((String(prev[prev.length-1]).match(/^#([0-9]+)/)||[])[1])||prev.length:0;
+   const entry='#'+(n+1)+' | '+Utilities.formatDate(new Date(),CFG.tz,'dd/MM/yyyy HH:mm')+' | visit '+vv[VISIT_.id-1]+' | Last Visit Date: '+(String(old).trim()||'(blank)')+' -> '+nice;
+   const vals=prev.concat([entry]).slice(-hist.length);ks.getRange(krow,hist[0],1,hist.length).setValues([hist.map((k,j)=>vals[j]||'')]);}
+  const r2=ks.getRange(krow,1,1,kc.width);const sv=scheduleVisit_(r2.getDisplayValues()[0],r2.getValues()[0]);SpreadsheetApp.flush();if(sv&&sv.created)waNewVisit_(sv.row);}}
+/** Run once from the editor (select syncKycVisits > Run): schedules the next visit for every existing KYC that has Last Visit Date + Frequency. */
+function syncKycVisits(){const c=DIRECT_SCHEMA[KYC_.sheet],s=direct_sheet_(KYC_.sheet),last=s.getLastRow();if(last<=c.header)return 'No KYC rows';const r=s.getRange(c.header+1,1,last-c.header,c.width),v=r.getDisplayValues(),raw=r.getValues();let made=0,upd=0,skip=0;
+ const lock=LockService.getScriptLock();lock.waitLock(30000);try{v.forEach((row,i)=>{if(!row[KYC_.id-1])return;const out=scheduleVisit_(row,raw[i]);if(!out)skip++;else if(out.created)made++;else upd++;});SpreadsheetApp.flush();}finally{lock.releaseLock();}
+ const msg='Visits created: '+made+', re-dated: '+upd+', skipped (no Last Visit Date / Frequency): '+skip;console.log(msg);return msg;}
+
+// ---- NBD Enquiry -> NBD Call Tracker log -> Offer FMS handoff --------------------------------------
+// Follow Up With Customer = repeated calls until Tracker Status is "Order Received" or "No" (then the step closes).
+// "Yes" = offer needed: hands off to Offer FMS but follow-up calls continue (Next Date of Call still needed). Current Stage "Make Offer" / "Make Re - Offer" also hands off.
+// Enquiry No. is the key between the sheets. Columns of other sheets are found by header NAME (header row = first row in the top 10 containing "Enquiry No").
+const normH_=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+function hdrMap_(s){const n=Math.min(10,Math.max(1,s.getLastRow()));const v=s.getRange(1,1,n,s.getLastColumn()).getDisplayValues();const i=v.findIndex(r=>r.some(x=>normH_(x).indexOf('enquiryno')===0));if(i<0)throw Error('Column layout not recognised in '+s.getName());const m={_row:i+1};v[i].forEach((x,j)=>{const k=normH_(x);if(k&&!m[k])m[k]=j+1;});return m;}
+function col_(m){for(let a=1;a<arguments.length;a++){if(m[arguments[a]])return m[arguments[a]];}return null;}
+function findRowBy_(s,headerRow,col,key){const last=s.getLastRow();if(last<=headerRow)return -1;const ids=s.getRange(headerRow+1,col,last-headerRow,1).getDisplayValues();const k=String(key).trim().toLowerCase();const i=ids.findIndex(x=>String(x[0]).trim().toLowerCase()===k);return i<0?-1:headerRow+1+i;}
+function dateInput_(v){const s=String(v||'').trim();if(!s)return '';if(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s))return new Date(s+'T10:00:00+05:30');return direct_safe_(s);}
+// write only non-blank values, never over a formula cell
+function setCells_(s,row,pairs){pairs.forEach(([c,val])=>{if(!c||val===''||val===null||val===undefined)return;const cell=s.getRange(row,c);if(cell.getFormula())return;cell.setValue(val);if(val instanceof Date)cell.setNumberFormat('MM/dd/yyyy HH:mm:ss');});}
+// v = display values of the NBD Enquiry row after save
+function nbdCallLog_(v,raw,call,closing){const s=ss_().getSheetByName('Nbd Call Tracker');if(!s)throw Error('Data not found: Nbd Call Tracker');const h=hdrMap_(s);
+ const ts=String(v[35]).trim(),tsl=ts.toLowerCase(),next=dateInput_(call.next);const now=new Date();
+ const status=tsl==='no'?'Order Not Received':tsl==='order received'?'Order Received':tsl==='yes'?'Offer':'Pending';
+ const pendingWithNext=status==='Pending'&&next!=='';
+ const C=k=>col_(h,k);const enqCol=col_(h,'enquiryno');if(!enqCol)throw Error('Nbd Call Tracker: Enquiry No. column not found');
+ const common=[[C('status'),status],[C('currentstage'),String(v[36]).trim()],[C('lastdateofcall'),now],[C('whatdidthecustomersay'),direct_safe_(String(call.say||'').trim())],[C('nextdateofcall'),next],[C('nextdateofcalls'),next],[C('orderrecived'),tsl==='order received'?'Yes':''],[C('tracker'),ts],[C('remarks'),direct_safe_(String(call.remarks||'').trim())]];
+ try{appendCallLog_(v,status,call,next);}catch(e){console.log("Call log write failed: "+e.message);} // history must never block the tracker update
+ const found=findRowBy_(s,h._row,enqCol,v[1]);
+ if(found>0){const fc=C('noofcallsmade');const extra=[];if(fc&&pendingWithNext){const cur=Number(s.getRange(found,fc).getDisplayValue())||0;extra.push([fc,cur+1]);}setCells_(s,found,common.concat(extra));return {row:found,updated:true};}
+ const row=Math.max(h._row+1,s.getLastRow()+1);
+ setCells_(s,row,[[enqCol,direct_safe_(String(v[1]))],[C('noofproducts'),direct_safe_(String(v[2]||''))],[C('firmname'),v[3]],[C('partyname'),direct_safe_(String(v[8]||''))],[C('emailid'),v[17]],[C('leadtimeforconvertinorder'),v[18]],[C('totalorderqty'),v[10]],[C('salespersonname'),v[7]],[C('department'),v[9]],[C('location'),v[6]],[C('enquirydate'),raw[0] instanceof Date?raw[0]:''],[C('noofcallsmade'),pendingWithNext?1:0]].concat(common));
+ return {row,created:true};}
+function nbdOfferHandoff_(v){const s=ss_().getSheetByName('Offer Fms');if(!s)throw Error('Data not found: Offer Fms');const h=hdrMap_(s);
+ const col={ts:col_(h,'timestamp'),enq:col_(h,'enquiryno'),firm:col_(h,'firmname'),party:col_(h,'partyname'),stage:col_(h,'stage','currentstage'),offer:col_(h,'offernumber','offerno')};
+ Object.keys(col).forEach(k=>{if(!col[k])throw Error('Offer Fms column not found: '+k);});
+ const enq=String(v[1]).trim();if(!enq)throw Error('Enquiry No. missing');
+ const stageVal=String(v[36]).trim()||'Make Offer',firm=String(v[3]||'').trim(),party=direct_safe_(String(v[8]||'').trim());let offerNo=String(v[20]||'').trim();
+ const found=findRowBy_(s,h._row,col.enq,enq);
+ if(found>0){setCells_(s,found,[[col.firm,firm],[col.party,party],[col.stage,stageVal],[col.offer,offerNo?direct_safe_(offerNo):'']]);return {row:found,updated:true};}
+ const oc=DIRECT_SCHEMA['Offer Fms'];if(!offerNo&&oc.seq)offerNo=oc.seq+'-'+String(direct_maxSeq_(s,oc)+1).padStart(oc.seqPad||0,'0');
+ const row=Math.max(h._row+1,s.getLastRow()+1);
+ setCells_(s,row,[[col.ts,new Date()],[col.enq,direct_safe_(enq)],[col.firm,firm],[col.party,party],[col.stage,stageVal],[col.offer,direct_safe_(offerNo)]]);
+ setPlannedFormulas_('Offer Fms',s,row);return {row,created:true,offerNo};}
+function nbdAfterCall_(p,res){const c=DIRECT_SCHEMA['Nbd Enquiry'],s=direct_sheet_('Nbd Enquiry'),r=s.getRange(res.row,1,1,c.width),v=r.getDisplayValues()[0],raw=r.getValues()[0];
+ const tsl=String(v[35]).trim().toLowerCase(),st=normH_(v[36]);const closing=['no','order received'].includes(tsl);
+ try{res.callLog=nbdCallLog_(v,raw,p.call||{},closing);}catch(e){res.callLogFailed=true;res.callLogError=e.message;}
+ if(tsl==='yes'||st==='makeoffer'||st==='makereoffer'){try{res.offer=nbdOfferHandoff_(v);}catch(e){res.offerHandoffFailed=true;res.offerError=e.message;}}
+ SpreadsheetApp.flush();}
+
+// ---- NBD call history: one row per call in "Nbd Call Log" (created automatically, never overwritten) ----
+const CALL_LOG_SHEET='Nbd Call Log';
+const CALL_LOG_HEADERS=['Timestamp','Enquiry No.','Party Name','Call By','Tracker Status','Current Stage','What Did the Customer say','Next Date of Call','Remarks','Call No.'];
+function callLogSheet_(){const ss=ss_();let s=ss.getSheetByName(CALL_LOG_SHEET);if(!s){s=ss.insertSheet(CALL_LOG_SHEET);s.getRange(1,1,1,CALL_LOG_HEADERS.length).setValues([CALL_LOG_HEADERS]).setFontWeight('bold').setBackground('#2f9e6b').setFontColor('#ffffff');s.setFrozenRows(1);}return s;}
+function appendCallLog_(v,status,call,next){const s=callLogSheet_(),last=s.getLastRow(),enq=String(v[1]).trim();
+ let n=0;if(last>1){s.getRange(2,2,last-1,1).getDisplayValues().forEach(x=>{if(String(x[0]).trim().toLowerCase()===enq.toLowerCase())n++;});}
+ const row=[new Date(),direct_safe_(enq),direct_safe_(String(v[8]||'').trim()),ME_?ME_.username:'',status,String(v[36]||'').trim(),direct_safe_(String(call.say||'').trim()),next||'',direct_safe_(String(call.remarks||'').trim()),n+1];
+ s.getRange(last+1,1,1,row.length).setValues([row]);s.getRange(last+1,1).setNumberFormat('MM/dd/yyyy HH:mm:ss');if(next instanceof Date)s.getRange(last+1,8).setNumberFormat('MM/dd/yyyy');return n+1;}
+/** All calls of one enquiry, newest first. p = {enquiry} */
+function callHistory(p){if(p&&p.kind==='shutdown')return shutdownHistory_(p.enquiry);const enq=String(p&&p.enquiry||'').trim().toLowerCase();if(!enq)throw Error('Enquiry No. missing');const s=ss_().getSheetByName(CALL_LOG_SHEET);if(!s||s.getLastRow()<2)return {calls:[]};
+ const v=s.getRange(2,1,s.getLastRow()-1,CALL_LOG_HEADERS.length).getDisplayValues();
+ return {calls:v.filter(r=>String(r[1]).trim().toLowerCase()===enq).map(r=>({at:r[0],by:r[3],status:r[4],stage:r[5],say:r[6],next:r[7],remarks:r[8],no:Number(r[9])||0})).sort((a,b)=>b.no-a.no)};}
+
+// ---- Campaign Life FMS automation -----------------------------------------------------------------
+// * Take Shutdown Date = repeated customer calls: each save logs a row in "Followup for Shutdown";
+//   the step stays open until the customer gives a Shut Down Date (Next Call Date needed meanwhile).
+// * Restart the Process completed -> the next campaign of the same kiln is created automatically (Campaign No. + 1).
+// Campaign columns: 2 Service Order No., 3 Company, 4 Campaign start, 5 Campaign No., 6 Kiln size, 7 Kiln No., 8 Incharge,
+// 20 Shut Down Date, 22 Next Call Date, 27 (new) Campaign Starting Date, 29 Restart Actual, 30 Restart Status.
+function campaignAfterSave_(p,res){const st=Number(p.stage);if(st!==2&&st!==4)return;
+ const c=DIRECT_SCHEMA['Campaign'],s=direct_sheet_('Campaign'),r=s.getRange(res.row,1,1,c.width),v=r.getDisplayValues()[0],raw=r.getValues()[0];
+ if(st===2){try{res.followup=shutdownFollowupLog_(v,raw,p.call||{});}catch(e){res.followupFailed=true;res.followupError=e.message;}}
+ if(st===4&&v[28]){const status=String(v[29]).trim().toLowerCase();
+  if(!['closed','stop','stopped','no','discontinued'].includes(status)){try{res.nextCampaign=campaignRestart_(v,raw);}catch(e){res.restartFailed=true;res.restartError=e.message;}}}
+ SpreadsheetApp.flush();}
+function shutdownFollowupLog_(v,raw,call){const n='Followup for Shutdown',fc=DIRECT_SCHEMA[n],s=direct_sheet_(n),row=Math.max(fc.header+1,s.getLastRow()+1);
+ const t=x=>direct_safe_(String(x||'').trim());
+ const vals=[new Date(),t(v[1]),t(v[2]),t(call.person),t(call.designation),t(call.mobile),raw[19] instanceof Date?raw[19]:t(v[19]),raw[21] instanceof Date?raw[21]:t(v[21])];
+ s.getRange(row,1,1,8).setValues([vals]);s.getRange(row,1).setNumberFormat('MM/dd/yyyy HH:mm:ss');return {row};}
+function nextCampaignNo_(x){const s=String(x||'').trim();const m=s.match(/^(.*?)([0-9]+)([^0-9]*)$/);if(m)return m[1]+String(Number(m[2])+1).padStart(m[2].length,'0')+m[3];return s?s+' (next)':'1';}
+function campaignRestart_(v,raw){const c=DIRECT_SCHEMA['Campaign'],s=direct_sheet_('Campaign'),row=Math.max(c.header+1,s.getLastRow()+1);
+ const so=c.seq+'-'+String(direct_maxSeq_(s,c)+1).padStart(c.seqPad||0,'0');
+ const start=parseDayFirst_(raw[26],v[26])||new Date();
+ s.getRange(row,1,1,8).setValues([[new Date(),so,direct_safe_(String(v[2]||'')),start,direct_safe_(nextCampaignNo_(v[4])),direct_safe_(String(v[5]||'')),direct_safe_(String(v[6]||'')),direct_safe_(String(v[7]||''))]]);
+ s.getRange(row,1).setNumberFormat('MM/dd/yyyy HH:mm:ss');s.getRange(row,4).setNumberFormat('dd/MM/yyyy');setPlannedFormulas_('Campaign',s,row);return {row,id:so};}
+// Shutdown follow-up calls of one Service Order (for the call history panel), newest first
+function shutdownHistory_(id){const n='Followup for Shutdown',fc=DIRECT_SCHEMA[n],s=direct_sheet_(n),last=s.getLastRow();if(last<=fc.header)return {calls:[]};
+ const k=String(id).trim().toLowerCase();const rows=s.getRange(fc.header+1,1,last-fc.header,8).getDisplayValues().filter(r=>String(r[1]).trim().toLowerCase()===k);
+ return {calls:rows.map((r,i)=>({no:i+1,at:r[0],by:'',status:r[6]?'Shutdown date given':'Pending',stage:'',say:[r[3]?'Spoke to '+r[3]+(r[4]?' ('+r[4]+')':''):'',r[5]?'Mobile '+r[5]:'',r[6]?'Shutdown date: '+r[6]:''].filter(Boolean).join(' · '),next:r[7],remarks:''})).reverse()};}
+
+// ==== AI Assistant (OpenAI) ====================================================================
+// Setup: Apps Script > Project Settings > Script Properties: OPENAI_API_KEY = your key (optional OPENAI_MODEL, default gpt-4o-mini).
+// Then run authorizeAI once from the editor. The key never leaves the backend.
+// The assistant is READ-ONLY: it answers from tools that read the sheets the logged-in user may open.
+const aiLc_=x=>String(x||'').trim().toLowerCase();
+function aiProp_(name){const all=PropertiesService.getScriptProperties().getProperties(),want=name.replace(/[^A-Za-z]/g,'').toUpperCase();const k=Object.keys(all).find(x=>x.replace(/[^A-Za-z]/g,'').toUpperCase()===want);return k?String(all[k]).trim():'';}
+function aiPropNames_(){const all=PropertiesService.getScriptProperties().getProperties();return Object.keys(all).map(x=>'"'+x+'" ('+String(all[x]||'').length+' chars)').join(', ')||'(none)';}
+function aiWhere_(){let id='?';try{id=ScriptApp.getScriptId();}catch(e){}return 'script '+id.slice(0,6)+'...'+id.slice(-4);}
+function authorizeAI(){const key=aiProp_('OPENAI_API_KEY');if(!key){const m='OPENAI_API_KEY not found ('+aiWhere_()+'). Script properties: '+aiPropNames_();console.log(m);return m;}
+ const r=UrlFetchApp.fetch('https://api.openai.com/v1/models',{headers:{Authorization:'Bearer '+key},muteHttpExceptions:true});const msg='['+aiWhere_()+'] OpenAI answered HTTP '+r.getResponseCode()+(r.getResponseCode()===200?' - the key works':' - check the key / billing');console.log(msg);return msg;}
+function aiSheets_(){return Object.keys(DIRECT_SCHEMA).filter(n=>canSheet_(n));}
+function aiRows_(n){try{return direct_list_(n).rows;}catch(e){return [];}}
+function aiCol_(c,re,not){const i=c.headers.findIndex(h=>re.test(h||'')&&!(not&&not.test(h||'')));return i<0?null:i;}
+const AI_PARTY=/party name|name of (the )?company|party names/i,AI_PERSON=/sales? person|sale person/i,AI_FIRM=/firm name/i;
+function aiPending_(n,r){const c=DIRECT_SCHEMA[n],v=r.values,out=[];c.stages.forEach(s=>{let pend=false,due='';
+ if(s.tracker){pend=Boolean(v[s.tracker.after-1])&&!(aiLc_(v[s.tracker.enquiry-1])==='yes'||aiLc_(v[s.tracker.action-1])==='cancel');due=v[s.tracker.next-1];}
+ else if(s.actual){pend=Boolean(v[s.planned-1])&&!v[s.actual-1];due=v[s.planned-1];}
+ if(pend){const iso=s.planned&&r.planned?r.planned[s.planned]:null;const t=Date.parse(iso||due);out.push({step:s.name,due:due||'',overdue:!isNaN(t)&&t<Date.now()});}});return out;}
+function aiBrief_(n,r){const c=DIRECT_SCHEMA[n],v=r.values,p=aiCol_(c,AI_PARTY),s=aiCol_(c,AI_PERSON,/whatsapp|number/i),f=aiCol_(c,AI_FIRM);return {module:n,id:v[c.id-1],party:p==null?'':v[p],sales_person:s==null?'':v[s],firm:f==null?'':v[f]};}
+function aiFull_(n,r){const c=DIRECT_SCHEMA[n],o={};c.headers.forEach((h,i)=>{if(!h||/delay/i.test(h))return;const x=String(r.values[i]||'').trim();if(x)o[h]=x.length>300?x.slice(0,300)+'...':x;});return o;}
+// date range helpers (IST): 'YYYY-MM-DD'
+function aiRange_(a){const f=a.from?Date.parse(a.from+'T00:00:00+05:30'):-Infinity,t=a.to?Date.parse(a.to+'T23:59:59+05:30'):Infinity;return {f:isNaN(f)?-Infinity:f,t:isNaN(t)?Infinity:t};}
+function aiIn_(x,rg){const t=x instanceof Date?x.getTime():Date.parse(x);return !isNaN(t)&&t>=rg.f&&t<=rg.t;}
+function aiTsCol_(c){if(c.timestamp)return c.timestamp-1;const i=c.headers.findIndex(h=>/^(timestamp|timestamps|time stamp|date & time|enquiry date)$/i.test(String(h).trim()));return i<0?null:i;}
+function aiRunTool_(name,a){a=a||{};const lim=(x,d,m)=>Math.max(1,Math.min(m,Number(x)||d));
+ const pick=a.module?aiSheets_().filter(n=>aiLc_(n)===aiLc_(a.module)):aiSheets_();
+ if(name==='overview'){return pick.map(n=>{const rows=aiRows_(n),steps={};rows.forEach(r=>aiPending_(n,r).forEach(p=>{const k=steps[p.step]||(steps[p.step]={pending:0,overdue:0});k.pending++;if(p.overdue)k.overdue++;}));return {module:n,total_records:rows.length,pending_by_step:steps};});}
+ if(name==='pending_tasks'){const out=[];pick.forEach(n=>aiRows_(n).forEach(r=>{const b=aiBrief_(n,r);if(a.sales_person&&aiLc_(b.sales_person).indexOf(aiLc_(a.sales_person))<0)return;if(a.party&&aiLc_(b.party).indexOf(aiLc_(a.party))<0)return;aiPending_(n,r).forEach(p=>{if(a.overdue_only&&!p.overdue)return;if(a.step&&aiLc_(p.step).indexOf(aiLc_(a.step))<0)return;out.push(Object.assign({},b,p));});}));
+  out.sort((x,y)=>(y.overdue-x.overdue)||((Date.parse(x.due)||9e15)-(Date.parse(y.due)||9e15)));return {total:out.length,tasks:out.slice(0,lim(a.limit,30,100))};}
+ if(name==='search_records'){const t=aiLc_(a.text);if(!t)return {error:'text is required'};const out=[];pick.some(n=>{aiRows_(n).some(r=>{if(r.values.join(' ').toLowerCase().indexOf(t)>=0)out.push({module:n,id:r.values[DIRECT_SCHEMA[n].id-1],pending_steps:aiPending_(n,r),data:aiFull_(n,r)});return out.length>=lim(a.limit,10,25);});return out.length>=lim(a.limit,10,25);});return {found:out.length,records:out};}
+ if(name==='call_history'){if(!canSheet_('Nbd Enquiry')&&!canSheet_('Nbd Call Tracker'))return {error:'no access'};return callHistory({enquiry:a.enquiry_no});}
+ if(name==='customer_profile'){const q=aiLc_(a.party);if(!q)return {error:'party is required'};const prof={kyc:[],visits:[],open_tasks:[],records_per_module:{}};
+  aiSheets_().forEach(n=>{const c=DIRECT_SCHEMA[n],p=aiCol_(c,AI_PARTY);if(p==null)return;const rows=aiRows_(n).filter(r=>aiLc_(r.values[p]).indexOf(q)>=0);if(!rows.length)return;prof.records_per_module[n]=rows.length;
+   if(n==='Customer Kyc')rows.slice(0,3).forEach(r=>prof.kyc.push(aiFull_(n,r)));
+   if(n==='Customer Visit')rows.slice(-5).forEach(r=>prof.visits.push(aiFull_(n,r)));
+   rows.forEach(r=>aiPending_(n,r).forEach(t=>{if(prof.open_tasks.length<25)prof.open_tasks.push(Object.assign({},aiBrief_(n,r),t));}));});return prof;}
+ if(name==='records_by_date'){const rg=aiRange_(a),out=[];pick.forEach(n=>{const c=DIRECT_SCHEMA[n],ti=aiTsCol_(c);if(ti==null)return;const rows=aiRows_(n).filter(r=>aiIn_(r.values[ti],rg));out.push({module:n,count:rows.length,records:rows.slice(-lim(a.limit,15,40)).reverse().map(r=>Object.assign(aiBrief_(n,r),{created:r.values[ti]}))});});return {from:a.from||'any',to:a.to||'any',modules:out.filter(x=>x.count>0),total:out.reduce((s,x)=>s+x.count,0)};}
+ if(name==='orders_received'){const rg=aiRange_(a),out=[];
+  if(canSheet_('Crr'))aiRows_('Crr').forEach(r=>{const v=r.values;let d=null;if(aiLc_(v[27])==='order received')d=v[25]||v[0];else if(aiLc_(v[9])==='yes')d=v[0];if(d&&aiIn_(d,rg))out.push(Object.assign(aiBrief_('Crr',r),{type:'CRR',order_date:d,product:v[4],qty:v[5]}));});
+  if(canSheet_('Nbd Enquiry'))aiRows_('Nbd Enquiry').forEach(r=>{const v=r.values;if(aiLc_(v[35])!=='order received')return;const d=v[38]||v[33]||v[0];if(aiIn_(d,rg))out.push(Object.assign(aiBrief_('Nbd Enquiry',r),{type:'NBD',order_date:d,product:v[21]||v[2],qty:v[10]}));});
+  return {from:a.from||'any',to:a.to||'any',count:out.length,orders:out.slice(0,lim(a.limit,40,100))};}
+ if(/^o2c_/.test(name))return o2cTool_(name,a);
+ return {error:'unknown tool '+name};}
+const AI_TOOLS=[
+ {type:'function',function:{name:'overview',description:'Counts per module: total records and pending / overdue work per step. Use for "how many", "summary", "status of the business".',parameters:{type:'object',properties:{module:{type:'string',description:'Optional exact module name'}}}}},
+ {type:'function',function:{name:'pending_tasks',description:'List pending work items (planned but not done), overdue first. Filter by module, sales person, party, step or overdue only.',parameters:{type:'object',properties:{module:{type:'string'},sales_person:{type:'string'},party:{type:'string'},step:{type:'string'},overdue_only:{type:'boolean'},limit:{type:'integer'}}}}},
+ {type:'function',function:{name:'search_records',description:'Find records containing a text (ID like LE-12 / NBD-.. / Kyc-.., party, product, person...). Returns the filled fields.',parameters:{type:'object',properties:{text:{type:'string'},module:{type:'string'},limit:{type:'integer'}},required:['text']}}},
+ {type:'function',function:{name:'call_history',description:'All logged calls of one NBD enquiry (what the customer said, next call date, status), newest first.',parameters:{type:'object',properties:{enquiry_no:{type:'string'}},required:['enquiry_no']}}},
+ {type:'function',function:{name:'records_by_date',description:'NEW records created (by their Timestamp) in a date range, per module - e.g. how many leads / enquiries / offers / visits came today, this week, this month. Dates as YYYY-MM-DD (IST).',parameters:{type:'object',properties:{from:{type:'string'},to:{type:'string'},module:{type:'string'},limit:{type:'integer'}}}}},
+ {type:'function',function:{name:'orders_received',description:'Orders won (CRR status Order Received / order with enquiry, NBD tracker status Order Received) with their order date, optionally in a date range (YYYY-MM-DD).',parameters:{type:'object',properties:{from:{type:'string'},to:{type:'string'},limit:{type:'integer'}}}}},
+ {type:'function',function:{name:'customer_profile',description:'Everything about one customer/party: KYC (incl. change history), recent visits, open tasks, and record counts per module.',parameters:{type:'object',properties:{party:{type:'string'}},required:['party']}}}];
+function aiSystem_(){const now=new Date(),iso=Utilities.formatDate(now,CFG.tz,'yyyy-MM-dd'),dow=Number(Utilities.formatDate(now,CFG.tz,'u')),mon=Utilities.formatDate(new Date(now.getTime()-(dow-1)*86400000),CFG.tz,'yyyy-MM-dd'),m1=Utilities.formatDate(now,CFG.tz,'yyyy-MM')+'-01';const mods=aiSheets_().map(n=>n+' ('+DIRECT_SCHEMA[n].stages.map(s=>s.name).join(' > ')+')').join('; ');
+ return 'You are the AI Assistant of the "Sales Growth" sales-management app of a refractory company. Today is '+Utilities.formatDate(new Date(),CFG.tz,'EEEE dd MMM yyyy, HH:mm')+' (IST). '
+ +'User: '+(ME_?(ME_.name||ME_.username)+' ('+ME_.role+')':'unknown')+'. Modules this user can see, with their steps: '+mods+'. '
+ +'Date facts: today = '+iso+', yesterday (kal) = '+Utilities.formatDate(new Date(now.getTime()-86400000),CFG.tz,'yyyy-MM-dd')+', this week = '+mon+' to '+iso+' (Monday start), this month = '+m1+' to '+iso+'. '
+ +'Which tool: new leads/enquiries/offers/visits in a period -> records_by_date; orders won -> orders_received; open / overdue work -> pending_tasks; totals -> overview; one customer -> customer_profile; a specific ID or text -> search_records; NBD call notes -> call_history. Never use pending_tasks to count new enquiries or orders. '
+ +'Rules: always use the tools to get real data before answering - never invent data. Write record IDs exactly as stored (e.g. LE-12, NBD-015, VIS-003) so the app can link them, and dates as dd/mm/yyyy. '
+ +'Style: reply in the user language (Hinglish is fine). Start with a one-line answer in bold. For 3+ records use a markdown table (max 12 rows, columns like ID | Party | Sales person | Date | Status) instead of long bullet lists; never repeat field labels per record. Keep it short, no filler, end with at most one helpful follow-up suggestion. '
+ +'You can only read data. If the user wants to change something, tell them which module and step to open in the app. '
+ +'When asked to draft a WhatsApp / email / follow-up message, write it ready to send, polite and short. If a tool returns no data, say so plainly.'
+ +(o2cOn_()?' ORDER TO COLLECTION (separate system): real customer purchase orders (PO) with Delivery Order numbers like DO-778, their dispatches, deliveries, bills and material returns. Firms there: RKL ORDER, PMMPL ORDER, PURAB ORDER. '
+ +'Use o2c_orders for orders received / pending qty / cancelled orders / order value (count orders by orders_count = distinct DO numbers, not product lines); o2c_dispatches for dispatches (trucks, transporter); o2c_bills for bills made (bill no., bill date, billed qty and basic value) - kal / aaj / week / month bills; o2c_order_status for the full story of one DO number; o2c_returns for material returns; o2c_payments for PI / advance / retention payments; o2c_party for party master details (GST, address, category). '
+ +'Questions about "orders", "PO", "DO", "dispatch", "bill", "invoice", "pending qty", "return" mean Order to Collection; orders_received is only for orders won from CRR / NBD enquiries. "kal" = yesterday, "aaj" = today. Write DO numbers exactly (DO-778). Bill value is qty x order rate (basic, before GST) - say so. Payment against bills is not tracked there - say so if asked about outstanding / collection.':'');}
+// Tools offered to the model: the Order to Collection tools only for users with that module (and when it is connected)
+function aiTools_(){return o2cOn_()?AI_TOOLS.concat(O2C_TOOLS):AI_TOOLS;}
+
+// ==== Order to Collection (Supabase project "New_Order_To_Collection") - READ ONLY ==================
+// Setup: Apps Script > Project Settings > Script Properties - the same two values as the O2C app .env:
+//   NEXT_PUBLIC_SUPABASE_PROJECT_URL = https://xxxx.supabase.co     (or SUPABASE_URL)
+//   NEXT_PUBLIC_SUPABASE_ANON_KEY    = the anon key                  (or SUPABASE_KEY)
+// Only GET requests, only the tables listed in O2C_T. Users need the "Order to Collection" module.
+const O2C_MODULE='Order to Collection';
+// Tables read (never USER - it holds passwords). Bills live in DISPATCH ("Bill Number" / "Bill Date"); POST DELIVERY = material received + GRN for a bill.
+const O2C_T={orders:'ORDER RECEIPT',dispatch:'DISPATCH',delivery:'DELIVERY',received:'POST DELIVERY',returns:'Material Return',pi:'po_pi_records',retention:'po_retention_records',master:'MASTER',plans:'po_logistics_plans',sale:'SALE FORM 3'};
+function o2cCfg_(){const f=names=>{for(const n of names){const v=aiProp_(n);if(v)return v;}return '';};
+ return {url:f(['O2C_SUPABASE_URL','SUPABASE_URL','NEXT_PUBLIC_SUPABASE_PROJECT_URL','NEXT_PUBLIC_SUPABASE_URL']).replace(/\/+$/,''),key:f(['O2C_SUPABASE_KEY','SUPABASE_KEY','NEXT_PUBLIC_SUPABASE_ANON_KEY','SUPABASE_ANON_KEY'])};}
+function o2cOn_(){if(!canSheet_(O2C_MODULE))return false;const c=o2cCfg_();return Boolean(c.url&&c.key);}
+const o2cQ_=c=>'"'+c+'"'; // quoted column name (names have spaces / dots)
+const o2cTxt_=x=>String(x==null?'':x).replace(/[*%,()"\\:;]/g,' ').replace(/\s+/g,' ').trim().slice(0,80);
+const o2cDay_=x=>/^\d{4}-\d{2}-\d{2}$/.test(String(x||''))?String(x):'';
+// GET rows from one table. filters = [[column, 'op.value'], ...]; reads up to `max` rows (pages of 1000).
+function o2cGet_(table,cols,filters,orderCol,max){const cfg=o2cCfg_();if(!cfg.url||!cfg.key)throw Error('Order to Collection is not connected. Add NEXT_PUBLIC_SUPABASE_PROJECT_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Script Properties.');
+ if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(cfg.url))throw Error('NEXT_PUBLIC_SUPABASE_PROJECT_URL must look like https://xxxx.supabase.co (now it starts with "'+cfg.url.slice(0,12)+'..."). Check that the URL and the key are not swapped.');
+ if(/^https?:/i.test(cfg.key))throw Error('NEXT_PUBLIC_SUPABASE_ANON_KEY contains a URL - put the anon key (starts with eyJ...) there.');
+ const qs=['select='+encodeURIComponent(cols.map(o2cQ_).join(','))];(filters||[]).forEach(f=>qs.push(encodeURIComponent(o2cQ_(f[0]))+'='+encodeURIComponent(f[1])));
+ if(orderCol)qs.push('order='+encodeURIComponent(o2cQ_(orderCol)+'.desc.nullslast,"id".desc'));
+ const url=cfg.url+'/rest/v1/'+encodeURIComponent(table)+'?'+qs.join('&'),out=[];max=max||500;
+ for(let from=0;from<max;from+=1000){const to=Math.min(max,from+1000)-1;
+  const r=UrlFetchApp.fetch(url,{method:'get',headers:{apikey:cfg.key,Authorization:'Bearer '+cfg.key,Range:from+'-'+to,'Range-Unit':'items'},muteHttpExceptions:true});
+  const code=r.getResponseCode();if(code!==200&&code!==206)throw Error('Order to Collection error ('+code+'): '+r.getContentText().slice(0,200));
+  const rows=JSON.parse(r.getContentText()||'[]');rows.forEach(x=>out.push(x));if(rows.length<to-from+1)break;}
+ return out;}
+// compact a row for the model: drop blanks, dates as dd/mm/yyyy, links shortened
+function o2cRow_(r){const o={};Object.keys(r).forEach(k=>{let v=r[k];if(v===null||v===''||v===undefined)return;
+ if(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}.*)?$/.test(v))v=v.slice(8,10)+'/'+v.slice(5,7)+'/'+v.slice(0,4);
+ else if(typeof v==='string'&&/^https?:\/\//.test(v))v='(file)';else if(typeof v==='string'&&v.length>200)v=v.slice(0,200)+'...';o[k]=v;});return o;}
+const o2cNum_=x=>Number(x)||0,o2cRound_=x=>Math.round(x*100)/100;
+function o2cRange_(f,col,a,isDate){const d1=o2cDay_(a.from),d2=o2cDay_(a.to);if(d1)f.push([col,'gte.'+d1+(isDate?'':'T00:00:00')]);if(d2)f.push([col,'lte.'+d2+(isDate?'':'T23:59:59')]);}
+// quoted list for an in.(...) filter
+const o2cIn_=arr=>'in.('+arr.map(x=>'"'+String(x).replace(/["\\]/g,'')+'"').join(',')+')';
+// ORDER RECEIPT rows by id (batches), for rates of dispatched lines
+function o2cById_(ids,cols){const u=[...new Set(ids.filter(x=>x!=null&&x!==''))],out={};for(let i=0;i<u.length;i+=150){o2cGet_(O2C_T.orders,['id'].concat(cols),[['id','in.('+u.slice(i,i+150).map(Number).filter(Number.isFinite).join(',')+')']],null,1000).forEach(r=>out[r.id]=r);}return out;}
+const O2C_ORDER_COLS=['id','Timestamp','DO-Delivery Order No.','PARTY PO NO (As Per Po Exact)','Party PO Date','Party Names','Product Name','Quantity','Rate Of Material','Total PO Basic Value','Firm Name','Marketing Mangager Name','Delivered','Pending Qty','Cancelled Qty','logistics_status','Expected Delivery Date','order_cancelled_at','order_cancelled_reason','Type Of Transporting','Payment to Be Taken','Advance','Lead Time For Collection Of Final Payment'];
+const O2C_DISP_COLS=['Timestamp','D-Sr Number','Delivery Order No.','Party Name','Product Name','Qty To Be Dispatched','Date Of Dispatch','Actual Truck Qty','Transporter Name','Truck No.','Bilty No.','Bill Number','Bill Date','Actual1','Actual2','Actual3','Actual4','Remarks'];
+const O2C_RECV_COLS=['Order No.','Bill No.','Bill Date','Party Name','Total Bill Amount','Material Received Date','Grn Number','Receipt Qty'];
+// Bills = DISPATCH rows that have a Bill Number, grouped per bill. Value = dispatched qty x order rate (basic).
+function o2cBills_(f,limit){const rows=o2cGet_(O2C_T.dispatch,['id','Bill Number','Bill Date','Delivery Order No.','Party Name','Product Name','Actual Truck Qty','Qty To Be Dispatched','Transporter Name','Truck No.','po_id'],[['Bill Number','not.is.null']].concat(f),'Bill Date',5000).filter(r=>String(r['Bill Number']).trim());
+ const ord=o2cById_(rows.map(r=>r.po_id),['Rate Of Material','Firm Name','Marketing Mangager Name']),bills={};
+ rows.forEach(r=>{const k=String(r['Bill Number']).trim()+'|'+(r['Bill Date']||'')+'|'+r['Delivery Order No.'];const o=ord[r.po_id]||{},qty=o2cNum_(r['Actual Truck Qty']||r['Qty To Be Dispatched']),rate=o2cNum_(o['Rate Of Material']);
+  const b=bills[k]||(bills[k]={bill_no:String(r['Bill Number']).trim(),bill_date:r['Bill Date'],do_no:r['Delivery Order No.'],party:r['Party Name'],firm:o['Firm Name']||'',sales_person:o['Marketing Mangager Name']||'',transporter:r['Transporter Name']||'',truck:r['Truck No.']||'',qty:0,value:0,products:[]});
+  b.qty+=qty;b.value+=qty*rate;if(b.products.indexOf(r['Product Name'])<0)b.products.push(r['Product Name']);});
+ let list=Object.values(bills).map(b=>Object.assign(b,{qty:o2cRound_(b.qty),value:o2cRound_(b.value),products:b.products.join(', ')}));
+ list.sort((x,y)=>String(y.bill_date||'').localeCompare(String(x.bill_date||''))||(Number(y.bill_no)||0)-(Number(x.bill_no)||0));
+ // material received / GRN from POST DELIVERY
+ const top=list.slice(0,limit);if(top.length){try{const rec={};o2cGet_(O2C_T.received,O2C_RECV_COLS,[['Bill No.',o2cIn_(top.map(b=>b.bill_no))]],'Bill Date',500).forEach(r=>{rec[String(r['Bill No.']).trim()+'|'+r['Order No.']]=r;});
+  top.forEach(b=>{const r=rec[b.bill_no+'|'+b.do_no];if(r){b.material_received=r['Material Received Date']||'';b.grn=r['Grn Number']||'';if(o2cNum_(r['Total Bill Amount']))b.bill_amount_entered=o2cNum_(r['Total Bill Amount']);}});}catch(e){}}
+ return {bills_count:list.length,total_qty:o2cRound_(list.reduce((s,b)=>s+b.qty,0)),total_value_basic:o2cRound_(list.reduce((s,b)=>s+b.value,0)),value_note:'value = billed (dispatched) qty x order rate, basic value before GST / freight',bills:top.map(o2cRow_)};}
+function o2cTool_(name,a){if(!canSheet_(O2C_MODULE))return {error:'This user has no access to Order to Collection'};const lim=(x,d,m)=>Math.max(1,Math.min(m,Number(x)||d));
+ const party=o2cTxt_(a.party),dn=o2cTxt_(a.do_no).toUpperCase();
+ if(name==='o2c_orders'){const f=[];if(party)f.push(['Party Names','ilike.*'+party+'*']);if(dn)f.push(['DO-Delivery Order No.','eq.'+dn]);
+  if(o2cTxt_(a.po_no))f.push(['PARTY PO NO (As Per Po Exact)','ilike.*'+o2cTxt_(a.po_no)+'*']);if(o2cTxt_(a.product))f.push(['Product Name','ilike.*'+o2cTxt_(a.product)+'*']);
+  if(o2cTxt_(a.sales_person))f.push(['Marketing Mangager Name','ilike.*'+o2cTxt_(a.sales_person)+'*']);if(o2cTxt_(a.firm))f.push(['Firm Name','ilike.*'+o2cTxt_(a.firm)+'*']);
+  if(a.status==='pending'){f.push(['Pending Qty','gt.0']);f.push(['order_cancelled_at','is.null']);}else if(a.status==='cancelled')f.push(['order_cancelled_at','not.is.null']);
+  o2cRange_(f,'Timestamp',a,false);
+  const rows=o2cGet_(O2C_T.orders,O2C_ORDER_COLS,f,'Timestamp',3000),live=rows.filter(r=>!r.order_cancelled_at);
+  const dos=new Set(rows.map(r=>r['DO-Delivery Order No.']).filter(Boolean));
+  const liveDos=new Set(live.map(r=>r['DO-Delivery Order No.']).filter(Boolean));
+  return {orders_count:dos.size,orders_count_excluding_cancelled:liveDos.size,product_lines:rows.length,cancelled_lines:rows.length-live.length,count_note:'one order = one DO number; an order can have several product lines',
+   totals_excluding_cancelled:{qty:o2cRound_(live.reduce((s,r)=>s+o2cNum_(r.Quantity),0)),line_value_qty_x_rate:o2cRound_(live.reduce((s,r)=>s+o2cNum_(r.Quantity)*o2cNum_(r['Rate Of Material']),0)),delivered:o2cRound_(live.reduce((s,r)=>s+o2cNum_(r.Delivered),0)),pending_qty:o2cRound_(live.reduce((s,r)=>s+Math.max(0,o2cNum_(r['Pending Qty'])),0))},
+   lines:rows.slice(0,lim(a.limit,25,60)).map(o2cRow_),note:rows.length>=3000?'only the newest 3000 lines were counted':undefined};}
+ if(name==='o2c_dispatches'){const f=[];if(party)f.push(['Party Name','ilike.*'+party+'*']);if(dn)f.push(['Delivery Order No.','eq.'+dn]);o2cRange_(f,'Timestamp',a,false);
+  if(a.open_only)f.push(['Actual4','is.null']);
+  const rows=o2cGet_(O2C_T.dispatch,O2C_DISP_COLS,f,'Timestamp',3000);
+  return {count:rows.length,total_truck_qty:o2cRound_(rows.reduce((s,r)=>s+o2cNum_(r['Actual Truck Qty']),0)),dispatches:rows.slice(0,lim(a.limit,25,60)).map(o2cRow_)};}
+ if(name==='o2c_bills'){const f=[];if(party)f.push(['Party Name','ilike.*'+party+'*']);if(dn)f.push(['Delivery Order No.','eq.'+dn]);if(o2cTxt_(a.bill_no))f.push(['Bill Number','eq.'+o2cTxt_(a.bill_no)]);o2cRange_(f,'Bill Date',a,true);
+  return o2cBills_(f,lim(a.limit,30,80));}
+ if(name==='o2c_order_status'){if(!dn)return {error:'do_no is required (e.g. DO-778)'};
+  const lines=o2cGet_(O2C_T.orders,O2C_ORDER_COLS,[['DO-Delivery Order No.','eq.'+dn]],'Timestamp',100);
+  const disp=o2cGet_(O2C_T.dispatch,['id'].concat(O2C_DISP_COLS),[['Delivery Order No.','eq.'+dn]],'Timestamp',100);
+  const bills=o2cBills_([['Delivery Order No.','eq.'+dn]],30);
+  const ret=o2cGet_(O2C_T.returns,['Time Stamp','Product Name','Qty','Reason Of Material Return','Credit Note No.','Amount','Management Status'],[['D.O Number','eq.'+dn]],'Time Stamp',50);
+  if(!lines.length&&!disp.length)return {error:'No record found for '+dn};
+  let plans=[],sale={};const ids=lines.map(r=>r.id).filter(Boolean),dids=disp.map(r=>r.id).filter(Boolean);
+  try{if(ids.length)plans=o2cGet_(O2C_T.plans,['po_id','mode','status','created_by','updated_at'],[['po_id','in.('+ids.join(',')+')']],'updated_at',50).map(o2cRow_);}catch(e){}
+  try{if(dids.length)o2cGet_(O2C_T.sale,['dispatch_id','Status','Actual','Remarks','Action By'],[['dispatch_id','in.('+dids.join(',')+')']],null,200).forEach(r=>sale[r.dispatch_id]=r);}catch(e){}
+  const pos=[...new Set(lines.map(r=>String(r['PARTY PO NO (As Per Po Exact)']||'').trim()).filter(Boolean))];let pi=[];
+  try{if(pos.length)pi=o2cGet_(O2C_T.pi,['pi_number','po_number','pi_type','total_po_value','expected_amount','actual_amount','due_date','received_date','status'],[['po_number',o2cIn_(pos)]],'due_date',20).map(o2cRow_);}catch(e){}
+  return {do_no:dn,order_lines:lines.map(o2cRow_),logistics_plans:plans,
+   dispatches:disp.slice(0,25).map(r=>{const s=sale[r.id];const o=o2cRow_(r);delete o.id;if(s)o.sale_approval=s.Status+(s.Remarks?' ('+s.Remarks+')':'');return o;}),
+   bills:bills.bills,bills_total_value_basic:bills.total_value_basic,pi_payments:pi,material_returns:ret.map(o2cRow_)};}
+ if(name==='o2c_returns'){const f=[];if(party)f.push(['Party Name','ilike.*'+party+'*']);if(dn)f.push(['D.O Number','eq.'+dn]);o2cRange_(f,'Time Stamp',a,false);
+  const rows=o2cGet_(O2C_T.returns,['Time Stamp','Return No.','D.O Number','Party Name','Product Name','Qty','Qty Of Return Material','Reason Of Material Return','Condition of Material','Credit Note No.','Amount','Debit Note Number','Debit Note Amount','Management Status','Management Remarks'],f,'Time Stamp',2000);
+  return {count:rows.length,total_qty:o2cRound_(rows.reduce((s,r)=>s+o2cNum_(r.Qty),0)),returns:rows.slice(0,lim(a.limit,25,60)).map(o2cRow_)};}
+ if(name==='o2c_payments'){const f=[];if(party)f.push(['party_name','ilike.*'+party+'*']);if(o2cTxt_(a.po_no))f.push(['po_number','ilike.*'+o2cTxt_(a.po_no)+'*']);if(a.status==='pending')f.push(['status','eq.Pending']);else if(a.status==='received')f.push(['status','eq.Received']);
+  const pi=o2cGet_(O2C_T.pi,['pi_number','po_number','party_name','firm_name','pi_type','slab_label','total_po_value','expected_amount','actual_amount','due_date','received_date','status','remarks'],f,'due_date',500);
+  let ret=[];try{ret=o2cGet_(O2C_T.retention,['po_number','amount_received','status','remarks','updated_at'],[],'updated_at',200).map(o2cRow_);}catch(e){}
+  return {pi_count:pi.length,expected_total:o2cRound_(pi.reduce((s,r)=>s+o2cNum_(r.expected_amount),0)),received_total:o2cRound_(pi.reduce((s,r)=>s+o2cNum_(r.actual_amount),0)),pi_records:pi.slice(0,lim(a.limit,30,80)).map(o2cRow_),retention_records:ret,
+   note:'Only PI / advance and retention payments are recorded in Order to Collection; payment against bills is not tracked there.'};}
+ if(name==='o2c_party'){if(!party)return {error:'party is required'};
+  const rows=o2cGet_(O2C_T.master,['Firm Name','Party Name','Address','GST Number','Customer Category','Type of PI','Marketing Sales Person'],[['Party Name','ilike.*'+party+'*']],null,200),seen={},out=[];
+  rows.forEach(r=>{const k=[r['Firm Name'],r['Party Name'],r['GST Number']].join('|');if(!seen[k]){seen[k]=1;out.push(o2cRow_(r));}});return {found:out.length,parties:out.slice(0,15)};}
+ return {error:'unknown tool '+name};}
+const O2C_TOOLS=[
+ {type:'function',function:{name:'o2c_orders',description:'Order to Collection: customer purchase orders (one line per product, grouped by DO number). Filter by party, DO no., party PO no., product, sales person (marketing manager), firm, date range of order entry (YYYY-MM-DD) and status (pending = qty still to deliver, cancelled, all). Returns totals (qty, value, delivered, pending qty) and the newest lines.',parameters:{type:'object',properties:{party:{type:'string'},do_no:{type:'string'},po_no:{type:'string'},product:{type:'string'},sales_person:{type:'string'},firm:{type:'string'},from:{type:'string'},to:{type:'string'},status:{type:'string',enum:['pending','cancelled','all']},limit:{type:'integer'}}}}},
+ {type:'function',function:{name:'o2c_dispatches',description:'Order to Collection: dispatches (truck qty, transporter, truck no., bilty, bill no.) by party, DO no. or date range (YYYY-MM-DD). open_only = dispatches whose last step is not done yet.',parameters:{type:'object',properties:{party:{type:'string'},do_no:{type:'string'},from:{type:'string'},to:{type:'string'},open_only:{type:'boolean'},limit:{type:'integer'}}}}},
+ {type:'function',function:{name:'o2c_bills',description:'Order to Collection: bills (invoices) made, from the dispatch records - one entry per bill no. with bill date, DO, party, products, qty, basic value (qty x order rate), firm, sales person, material received date / GRN. Filter by bill date range (YYYY-MM-DD), party, DO no. or exact bill no. Use for "kitne bill bane", "bill 1155", billing value of a day / week / month.',parameters:{type:'object',properties:{party:{type:'string'},do_no:{type:'string'},bill_no:{type:'string'},from:{type:'string'},to:{type:'string'},limit:{type:'integer'}}}}},
+ {type:'function',function:{name:'o2c_order_status',description:'Order to Collection: the full story of ONE DO number (e.g. DO-778): order lines, logistics approval, dispatches (with sale approval), bills, PI payments and material returns.',parameters:{type:'object',properties:{do_no:{type:'string'}},required:['do_no']}}},
+ {type:'function',function:{name:'o2c_returns',description:'Order to Collection: material returns (qty, reason, credit / debit note, management status) by party, DO no. or date range (YYYY-MM-DD).',parameters:{type:'object',properties:{party:{type:'string'},do_no:{type:'string'},from:{type:'string'},to:{type:'string'},limit:{type:'integer'}}}}},
+ {type:'function',function:{name:'o2c_payments',description:'Order to Collection: PI / advance payment records (expected vs received amount, due date, status) and retention payments. Filter by party, PO no., status pending/received.',parameters:{type:'object',properties:{party:{type:'string'},po_no:{type:'string'},status:{type:'string',enum:['pending','received','all']},limit:{type:'integer'}}}}},
+ {type:'function',function:{name:'o2c_party',description:'Order to Collection party master: firm, address, GST number, customer category, type of PI and marketing sales person of a party.',parameters:{type:'object',properties:{party:{type:'string'}},required:['party']}}}];
+/** Run from the editor: checks the Order to Collection connection (reads 1 order). */
+function testO2C(){const c=o2cCfg_();if(!c.url||!c.key){const m='Not connected. Add NEXT_PUBLIC_SUPABASE_PROJECT_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Script Properties. Found: '+aiPropNames_();console.log(m);return m;}
+ const r=o2cGet_(O2C_T.orders,['DO-Delivery Order No.','Party Names','Timestamp'],[],'Timestamp',1);const m='Order to Collection connected. Latest order: '+JSON.stringify(r[0]||null);console.log(m);return m;}
+function aiCall_(key,model,messages){const r=UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions',{method:'post',contentType:'application/json',headers:{Authorization:'Bearer '+key},payload:JSON.stringify({model:model,messages:messages,tools:aiTools_(),temperature:0.2}),muteHttpExceptions:true});
+ const code=r.getResponseCode();let body={};try{body=JSON.parse(r.getContentText()||'{}');}catch(e){}if(code!==200)throw Error('AI service error ('+code+'): '+((body.error&&body.error.message)||'unknown'));return body;}
+/** Chat with the assistant. p = {question, history:[{role:'user'|'assistant',content}]} */
+function aiAsk(p){const key=aiProp_('OPENAI_API_KEY');if(!key)throw Error('AI Assistant is not set up yet ('+aiWhere_()+'). Script properties: '+aiPropNames_()+'. Put the OpenAI key in the Value of OPENAI_API_KEY and click Save.');
+ const model=aiProp_('OPENAI_MODEL')||'gpt-4o-mini';const q=String(p&&p.question||'').trim();if(!q)throw Error('Type a question');if(q.length>2000)throw Error('Question is too long (max 2000 characters)');
+ const hist=Array.isArray(p.history)?p.history.slice(-10).filter(m=>m&&(m.role==='user'||m.role==='assistant')&&typeof m.content==='string').map(m=>({role:m.role,content:m.content.slice(0,4000)})):[];
+ const messages=[{role:'system',content:aiSystem_()}].concat(hist,[{role:'user',content:q}]);
+ for(let round=0;round<6;round++){const res=aiCall_(key,model,messages);const msg=res.choices&&res.choices[0]&&res.choices[0].message;if(!msg)throw Error('AI returned no answer');
+  if(msg.tool_calls&&msg.tool_calls.length){messages.push(msg);msg.tool_calls.forEach(tc=>{let out;try{out=aiRunTool_(tc.function.name,JSON.parse(tc.function.arguments||'{}'));}catch(e){out={error:e.message};}let txt=JSON.stringify(out);if(txt.length>15000)txt=txt.slice(0,15000)+'...(truncated)';messages.push({role:'tool',tool_call_id:tc.id,content:txt});});continue;}
+  return {answer:String(msg.content||'').trim(),model:model};}
+ return {answer:'Sorry, I could not finish this one. Please ask in a simpler way.',model:model};}
+
+// ==== WhatsApp visit messages (Meta WhatsApp Cloud API) =========================================
+// Setup (Apps Script > Project Settings > Script Properties):
+//   WA_TOKEN     = permanent access token (System User token)       - secret, only here
+//   WA_PHONE_ID  = Phone Number ID (WhatsApp Manager > API Setup)
+//   WA_TEMPLATE  = approved template name, e.g. visit_reminder      (optional: without it the test uses hello_world)
+//   WA_LANG      = template language code, e.g. en                    (optional, default en)
+//   WA_TEST_TO   = your own number for the test, e.g. 918349716842   (optional)
+// Then run from the editor: testWhatsApp (one test message), then installVisitReminders (daily 9 AM reminders).
+// Template "daily_visit_plan" (Utility, English): 3 body variables + 2 quick-reply buttons
+//   {{1}} = sales person name, {{2}} = visit date (e.g. 21 November 2026, + "(Overdue)" / "(New visit)"), {{3}} = party (VIS-012) · Contact
+//   Buttons: "Visit Completed" / "Reschedule Visit" -> handled by waIncoming_ (webhook, see showWebhookSetup)
+// Salesman numbers come from "Pasmin Master": the sales person name column + "Sales Person Whatsapp Number".
+const WA_LOG_SHEET='WhatsApp Log';
+const WA_LOG_HEADERS=['Timestamp','Visit No.','Party Name','Sales Person','WhatsApp Number','Type','Status','Details','Sent By'];
+// ---- "WhatsApp Setup" sheet: all WhatsApp settings + sales person numbers in one place (run setupWhatsAppSheet once). ----
+// Top part: Setting | Value | Notes. Below it: Sales Person | WhatsApp Number (overrides Pasmin Master).
+// A blank value in the sheet falls back to the Script Property with the same name.
+const WA_SETUP_SHEET='WhatsApp Setup';
+const WA_SETTINGS=[
+ ['WA_TOKEN','','Permanent access token (Meta Business > System User). SECRET - keep this sheet private'],
+ ['WA_PHONE_ID','','Phone number ID (WhatsApp Manager > API Setup, 15-16 digits) - NOT the mobile number'],
+ ['WA_TEMPLATE','','Approved template name: daily_visit_plan (3 variables: name, date, party)'],
+ ['WA_BUTTONS','Yes','Yes = the template has the 2 quick-reply buttons (Visit Completed / Reschedule Visit)'],
+ ['WA_VERIFY_TOKEN','','Any secret word you choose; type the same word in Meta > Webhook > Verify token'],
+ ['WA_LANG','en','Template language code (en, en_US, hi ...)'],
+ ['WA_TEST_TO','','Your own number for testWhatsApp, e.g. 918349716842'],
+ ['NEW_VISIT_MESSAGE','Yes','Yes / No - message the sales person when a new visit is created'],
+ ['DAILY_REMINDERS','Yes','Yes / No - daily reminders for visits due today / overdue'],
+ ['REMINDER_HOUR','9','Hour 0-23 (IST) for daily reminders. After changing it, run installVisitReminders once']];
+let WA_SHEET_=null; // read once per execution
+function waSheetData_(){if(WA_SHEET_)return WA_SHEET_;const out={set:{},book:{}};const s=ss_().getSheetByName(WA_SETUP_SHEET);
+ if(s&&s.getLastRow()>0){let inBook=false;s.getRange(1,1,s.getLastRow(),2).getDisplayValues().forEach(r=>{const a=String(r[0]).trim(),b=String(r[1]).trim();if(!a)return;
+  if(/^sales ?person/i.test(a)){inBook=true;return;}if(inBook){const n=waNum_(b);if(n)out.book[aiLc_(a)]=n;}else out.set[a.replace(/[^A-Za-z]/g,'').toUpperCase()]=b;});}
+ WA_SHEET_=out;return out;}
+function waGet_(name){return waSheetData_().set[name.replace(/[^A-Za-z]/g,'').toUpperCase()]||aiProp_(name);}
+function waOn_(name){return !/^(no|off|false|0|n)$/i.test(String(waGet_(name)||'yes').trim());}
+function waCfg_(){return {token:waGet_('WA_TOKEN'),phone:String(waGet_('WA_PHONE_ID')).replace(/\s+/g,''),template:waGet_('WA_TEMPLATE'),lang:waGet_('WA_LANG')||'en',test:waGet_('WA_TEST_TO')};}
+function waReady_(){const c=waCfg_();return Boolean(c.token&&c.phone&&c.template);}
+function waNum_(x){let d=String(x||'').replace(/[^0-9]/g,'');if(d.length===11&&d[0]==='0')d=d.slice(1);if(d.length===10)d='91'+d;return d.length>=11&&d.length<=15?d:'';}
+// Sales person name -> WhatsApp number: Pasmin Master, then the WhatsApp Setup sheet list (wins on conflict)
+function waBook_(){const book={};const s=ss_().getSheetByName(CFG.masterSheet);
+ if(s){const v=s.getDataRange().getDisplayValues(),h=(v[0]||[]).map(x=>normH_(x));const numCol=h.findIndex(x=>x.indexOf('whatsapp')>=0);
+  let nameCol=numCol<0?-1:h.findIndex(x=>/^(nameofthe)?sales?person(name)?$/.test(x));if(numCol>=0&&nameCol<0)nameCol=h.findIndex((x,i)=>i!==numCol&&/salesperson|saleperson/.test(x));
+  if(numCol>=0&&nameCol>=0)for(let r=1;r<v.length;r++){const n=aiLc_(v[r][nameCol]),num=waNum_(v[r][numCol]);if(n&&num&&!book[n])book[n]=num;}}
+ Object.assign(book,waSheetData_().book);
+ if(!Object.keys(book).length)throw Error('No WhatsApp numbers found. Add them in the "'+WA_SETUP_SHEET+'" sheet (Sales Person | WhatsApp Number).');return book;}
+/** Run once from the editor (select setupWhatsAppSheet > Run): creates the "WhatsApp Setup" sheet, pre-filled with the current Script Properties. */
+function setupWhatsAppSheet(){const ss=ss_(),old=ss.getSheetByName(WA_SETUP_SHEET);
+ if(old){ // sheet exists: add any new setting rows (above the Sales Person list)
+  const v=old.getRange(1,1,Math.max(1,old.getLastRow()),1).getDisplayValues().map(r=>String(r[0]).trim());const have=new Set(v.map(x=>x.replace(/[^A-Za-z]/g,'').toUpperCase()));
+  const miss=WA_SETTINGS.filter(r=>!have.has(r[0].replace(/[^A-Za-z]/g,'').toUpperCase()));
+  if(miss.length){let at=v.findIndex(x=>/^sales ?person/i.test(x));at=at<0?v.length+1:at; // 1-based row of the Sales Person header (insert before the blank row above it)
+   const pos=Math.max(2,at-1);old.insertRowsBefore(pos,miss.length);old.getRange(pos,2,miss.length,1).setNumberFormat('@');old.getRange(pos,1,miss.length,3).setValues(miss.map(r=>[r[0],aiProp_(r[0])||r[1],r[2]]));}
+  const m='"'+WA_SETUP_SHEET+'" sheet already exists'+(miss.length?' - added new settings: '+miss.map(r=>r[0]).join(', '):' - nothing to add')+'.';console.log(m);return m;}
+ const s=ss.insertSheet(WA_SETUP_SHEET);s.getRange('B:B').setNumberFormat('@'); // plain text: long IDs / numbers must not turn into 1.2E+15
+ const rows=[['Setting','Value','Notes']].concat(WA_SETTINGS.map(r=>[r[0],aiProp_(r[0])||r[1],r[2]]));s.getRange(1,1,rows.length,3).setValues(rows);
+ const bh=rows.length+2;s.getRange(bh,1,2,3).setValues([['Sales Person','WhatsApp Number','Name exactly as in the app. 10 digits or with 91. Overrides Pasmin Master.'],['Example Name','9800000000','<- replace / delete this example row']]);
+ [1,bh].forEach(r=>s.getRange(r,1,1,3).setFontWeight('bold').setBackground('#2f9e6b').setFontColor('#ffffff'));
+ s.setColumnWidth(1,200);s.setColumnWidth(2,360);s.setColumnWidth(3,520);s.setFrozenRows(1);
+ try{const p=s.protect().setDescription('WhatsApp settings (owner only)');p.removeEditors(p.getEditors());if(p.canDomainEdit())p.setDomainEdit(false);}catch(e){}
+ SpreadsheetApp.flush();const m='"'+WA_SETUP_SHEET+'" sheet created. Fill the values, then run testWhatsApp.';console.log(m);return m;}
+function waLogSheet_(){const ss=ss_();let s=ss.getSheetByName(WA_LOG_SHEET);if(!s){s=ss.insertSheet(WA_LOG_SHEET);s.getRange(1,1,1,WA_LOG_HEADERS.length).setValues([WA_LOG_HEADERS]).setFontWeight('bold').setBackground('#2f9e6b').setFontColor('#ffffff');s.setFrozenRows(1);}return s;}
+function waLog_(row){const s=waLogSheet_(),r=s.getLastRow()+1;s.getRange(r,1,1,row.length).setValues([row.map((x,i)=>i===0?x:direct_safe_(String(x==null?'':x)))]);s.getRange(r,1).setNumberFormat('MM/dd/yyyy HH:mm:ss');}
+// already sent today for this visit + type?
+function waSentToday_(visitNo,type){const s=ss_().getSheetByName(WA_LOG_SHEET);if(!s||s.getLastRow()<2)return false;const today=Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd');
+ const v=s.getRange(2,1,s.getLastRow()-1,7).getValues();return v.some(r=>r[0] instanceof Date&&Utilities.formatDate(r[0],CFG.tz,'yyyyMMdd')===today&&String(r[1])===String(visitNo)&&String(r[5])===type&&['Sent','Skipped'].includes(String(r[6])));}
+function waPost_(payload){const c=waCfg_();if(!c.token||!c.phone)throw Error('WhatsApp is not set up yet. Ask the administrator to fill WA_TOKEN and WA_PHONE_ID in the "'+WA_SETUP_SHEET+'" sheet.');if(/e\+/i.test(c.phone))throw Error('WA_PHONE_ID shows as '+c.phone+'. In the "'+WA_SETUP_SHEET+'" sheet set column B to Format > Number > Plain text and paste the ID again.');if(!/^[0-9]{10,20}$/.test(c.phone)||(/^91[0-9]{10}$/.test(c.phone)))throw Error('WA_PHONE_ID looks like a phone number. Put the Phone number ID from Meta (WhatsApp > API Setup, about 15-16 digits, no spaces), not the mobile number.');
+ const r=UrlFetchApp.fetch('https://graph.facebook.com/v21.0/'+encodeURIComponent(c.phone)+'/messages',{method:'post',contentType:'application/json',headers:{Authorization:'Bearer '+c.token},payload:JSON.stringify(payload),muteHttpExceptions:true});
+ let body={};try{body=JSON.parse(r.getContentText()||'{}');}catch(e){}if(r.getResponseCode()!==200)throw Error('WhatsApp error ('+r.getResponseCode()+'): '+((body.error&&(body.error.error_user_msg||body.error.message))||'unknown'));
+ return (body.messages&&body.messages[0]&&body.messages[0].id)||'';}
+// buttons = payloads for the quick-reply buttons (index 0, 1, ...), sent back to the webhook when pressed
+function waTemplate_(to,params,buttons){const c=waCfg_();const comps=[{type:'body',parameters:params.map(t=>({type:'text',text:String(t||'-').replace(/[\n\t]+/g,' ').replace(/ {4,}/g,'   ').slice(0,900)||'-'}))}];
+ if(buttons&&waOn_('WA_BUTTONS'))buttons.forEach((pl,i)=>comps.push({type:'button',sub_type:'quick_reply',index:String(i),parameters:[{type:'payload',payload:String(pl).slice(0,250)}]}));
+ return waPost_({messaging_product:'whatsapp',to:to,type:'template',template:{name:c.template,language:{code:c.lang},components:comps}});}
+function waText_(to,body){return waPost_({messaging_product:'whatsapp',to:to,type:'text',text:{body:String(body).slice(0,4000)}});}
+const waLongDate_=d=>Utilities.formatDate(d,CFG.tz,'dd MMMM yyyy');
+// KYC contact of a party: "Name (Designation) 98xxxx"
+function waContact_(party){try{const c=DIRECT_SCHEMA[KYC_.sheet],r=aiRows_(KYC_.sheet).find(x=>sameParty_(x.values[KYC_.party-1],party));if(!r)return '-';const v=r.values;return [v[3],v[5]?'('+v[5]+')':'',v[4]].map(x=>String(x||'').trim()).filter(Boolean).join(' ')||'-';}catch(e){return '-';}}
+// v = display values of a Customer Visit row; type = New / Today / Overdue / Manual
+function waVisitSend_(v,raw,type,book){const visitNo=String(v[VISIT_.id-1]).trim(),party=String(v[VISIT_.party-1]).trim(),person=String(v[VISIT_.person-1]).trim();
+ const when=raw&&raw[VISIT_.planned-1] instanceof Date?raw[VISIT_.planned-1]:parseDayFirst_(raw&&raw[VISIT_.planned-1],v[VISIT_.planned-1]);
+ const nice=when?Utilities.formatDate(when,CFG.tz,'dd/MM/yyyy'):(String(v[VISIT_.planned-1]).trim()||'-');
+ const label={New:'New visit',Today:'',Overdue:'Overdue',Manual:'Reminder'}[type]||'';
+ const dateTxt=(when?waLongDate_(when):nice)+(label?' ('+label+')':''),contact=waContact_(party),partyTxt=party+' ('+visitNo+')'+(contact&&contact!=='-'?' · Contact: '+contact:'');
+ const to=(book||waBook_())[aiLc_(person)]||'',by=ME_?ME_.username:'system';
+ if(!to){waLog_([new Date(),visitNo,party,person,'',type,'Skipped','No WhatsApp number for this sales person in Pasmin Master',by]);return {ok:false,error:'No WhatsApp number for "'+(person||'(blank)')+'" in Pasmin Master'};}
+ try{const id=waTemplate_(to,[person,dateTxt,partyTxt],['DONE|'+visitNo,'RESCH|'+visitNo]);waLog_([new Date(),visitNo,party,person,to,type,'Sent',id,by]);return {ok:true,to:to,id:id};}
+ catch(e){waLog_([new Date(),visitNo,party,person,to,type,'Failed',e.message,by]);return {ok:false,error:e.message};}}
+/** App button: send the visit reminder for one Customer Visit row now. p = {row} */
+function waVisit(p){if(!canSheet_(VISIT_.sheet))throw Error('You do not have access to Customer Visit');if(!waReady_())throw Error('WhatsApp is not set up yet. Ask the administrator to fill WA_TOKEN, WA_PHONE_ID and WA_TEMPLATE in the "'+WA_SETUP_SHEET+'" sheet.');
+ const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),row=Number(p&&p.row);if(!Number.isInteger(row)||row<=c.header||row>s.getLastRow())throw Error('Invalid row');
+ const r=s.getRange(row,1,1,c.width),v=r.getDisplayValues()[0];if(!v[VISIT_.id-1])throw Error('Visit not found');const res=waVisitSend_(v,r.getValues()[0],'Manual');if(!res.ok)throw Error(res.error);return {sent:true,to:'+'+res.to};}
+// new visit created by the KYC automation -> tell the sales person (never blocks saving)
+function waNewVisit_(row){if(!waReady_()||!waOn_('NEW_VISIT_MESSAGE'))return;try{const c=DIRECT_SCHEMA[VISIT_.sheet],r=direct_sheet_(VISIT_.sheet).getRange(row,1,1,c.width);waVisitSend_(r.getDisplayValues()[0],r.getValues()[0],'New');}catch(e){console.log('WhatsApp new-visit message failed: '+e.message);}}
+/** Daily (time trigger): visits due today + overdue visits that are not done yet. Also runnable from the editor. */
+function sendVisitReminders(){if(!waReady_()){const m='WhatsApp not set up (WA_TOKEN, WA_PHONE_ID, WA_TEMPLATE in the "'+WA_SETUP_SHEET+'" sheet)';console.log(m);return m;}
+ if(!waOn_('DAILY_REMINDERS')){const m='Daily reminders are switched off (DAILY_REMINDERS = No)';console.log(m);return m;}
+ const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),last=s.getLastRow();if(last<=c.header)return 'No visits';
+ const rg=s.getRange(c.header+1,1,last-c.header,c.width),v=rg.getDisplayValues(),raw=rg.getValues(),book=waBook_();
+ const today=Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd');let sent=0,fail=0,skip=0;
+ v.forEach((x,i)=>{if(!x[VISIT_.id-1]||x[VISIT_.actual-1])return;const d=raw[i][VISIT_.planned-1] instanceof Date?raw[i][VISIT_.planned-1]:parseDayFirst_(raw[i][VISIT_.planned-1],x[VISIT_.planned-1]);if(!d)return;
+  const k=Utilities.formatDate(d,CFG.tz,'yyyyMMdd');const type=k===today?'Today':k<today?'Overdue':null;if(!type)return;
+  if(waSentToday_(x[VISIT_.id-1],type)){skip++;return;}const res=waVisitSend_(x,raw[i],type,book);if(res.ok)sent++;else fail++;});
+ const msg='Visit reminders - sent: '+sent+', failed / no number: '+fail+', already sent today: '+skip;console.log(msg);return msg;}
+/** Run once from the editor: daily reminders at about 9 AM (removes an older copy of the trigger first). */
+function installVisitReminders(){ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='sendVisitReminders').forEach(t=>ScriptApp.deleteTrigger(t));
+ let hr=parseInt(waGet_('REMINDER_HOUR'),10);if(!(hr>=0&&hr<=23))hr=9;
+ ScriptApp.newTrigger('sendVisitReminders').timeBased().everyDays(1).atHour(hr).inTimezone(CFG.tz).create();const m='Daily visit reminders installed (about '+hr+':00 IST)';console.log(m);return m;}
+/** Run from the editor: sends ONE test message to WA_TEST_TO (template if set, else Meta's hello_world). */
+function testWhatsApp(){const c=waCfg_();const miss=['WA_TOKEN','WA_PHONE_ID','WA_TEST_TO'].filter(k=>!waGet_(k));if(miss.length){const m='Missing: '+miss.join(', ')+'. Fill them in the "'+WA_SETUP_SHEET+'" sheet (run setupWhatsAppSheet first if it does not exist).';console.log(m);return m;}
+ const to=waNum_(c.test);if(!to)throw Error('WA_TEST_TO is not a valid number');let id;
+ if(c.template)id=waTemplate_(to,['Test',waLongDate_(new Date()),'Test Party Pvt Ltd (VIS-000)'],['DONE|VIS-000','RESCH|VIS-000']);
+ else id=waPost_({messaging_product:'whatsapp',to:to,type:'template',template:{name:'hello_world',language:{code:'en_US'}}});
+ const m='WhatsApp test sent to +'+to+' (message id '+id+'). '+(c.template?'Template: '+c.template:'Used hello_world - add WA_TEMPLATE once your template is approved.');console.log(m);return m;}
+
+// ==== WhatsApp visit completion: buttons + bot (GPS + photo) + Google Form (details) ====================
+// Template "daily_visit_plan" has 2 quick-reply buttons; each message carries the visit no. in the button payload.
+//   RESCH|VIS-012 -> the visit's planned date moves to tomorrow (10:00) + confirmation.
+//   DONE|VIS-012  -> bot asks:  1) GPS location (WhatsApp "Send location")  -> Customer Visit col I "Visit Location"
+//                               2) Gate pass photo (saved to Drive)        -> Customer Visit col H "Gate Pass Photo"
+//                               3) sends the Google Form link (Visit No. + check code pre-filled) for the other 7 details.
+//   Form submit (onVisitFormSubmit) -> details saved + "Customer Visit" step completed (same as saving in the app; next visit is planned from KYC).
+// Only the sales person of that visit (number in WhatsApp Setup sheet / Pasmin Master) can use the buttons.
+// Setup: run setupVisitForm once, then showWebhookSetup -> paste Callback URL + Verify token in Meta (WhatsApp > Configuration > Webhook), subscribe "messages".
+const VF_={photo:8,loc:9,met:10,desig:11,req:12,factory:13,vendor:14,date:15,remarks:16};
+function waVerify_(){let t=waGet_('WA_VERIFY_TOKEN');if(t)return t;const pr=PropertiesService.getScriptProperties();t=pr.getProperty('WA_VERIFY_TOKEN_AUTO');if(!t){t='pasmin-'+Utilities.getUuid().replace(/-/g,'').slice(0,12);pr.setProperty('WA_VERIFY_TOKEN_AUTO',t);}return t;}
+/** Run from the editor: prints the Callback URL and Verify token to paste into Meta's webhook settings. */
+function showWebhookSetup(){let url='';try{url=ScriptApp.getService().getUrl();}catch(e){}const m='Meta > WhatsApp > Configuration > Webhook:\n  Callback URL: '+(url||'(deploy the web app first)')+'\n  Verify token: '+waVerify_()+'\nThen click "Manage" and subscribe to: messages';console.log(m);return m;}
+// conversation state per WhatsApp number (Script Properties, expires after 24 h)
+function waSess_(num,val){const pr=PropertiesService.getScriptProperties(),k='WA_SESS_'+num;if(val===undefined){try{const s=JSON.parse(pr.getProperty(k)||'null');return s&&Date.now()-s.at<86400000?s:null;}catch(e){return null;}}if(val===null)pr.deleteProperty(k);else pr.setProperty(k,JSON.stringify(Object.assign(val,{at:Date.now()})));return val;}
+function waVisitRow_(visitNo){const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),row=findRowBy_(s,c.header,VISIT_.id,visitNo);if(row<0)return null;const v=s.getRange(row,1,1,c.width).getDisplayValues()[0];return {s,row,v,party:String(v[VISIT_.party-1]).trim(),person:String(v[VISIT_.person-1]).trim()};}
+function waLocMsg_(to,text){return waPost_({messaging_product:'whatsapp',to:to,type:'interactive',interactive:{type:'location_request_message',body:{text:text},action:{name:'send_location'}}});}
+// check code so a form link cannot be changed to another visit no.
+function vfCode_(visitNo){return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature('vf|'+String(visitNo).trim().toUpperCase(),sessionKey_())).replace(/[^A-Za-z0-9]/g,'').slice(0,8);}
+function vfLink_(visitNo){const base=PropertiesService.getScriptProperties().getProperty('VISIT_FORM_PREFILL');if(!base)throw Error('Visit form not set up - run setupVisitForm');return base.replace('__VISIT__',encodeURIComponent(visitNo)).replace('__CODE__',vfCode_(visitNo));}
+// WhatsApp media id -> file in the Drive upload folder -> link
+function waSaveMedia_(id,name){const c=waCfg_(),h={Authorization:'Bearer '+c.token};const meta=JSON.parse(UrlFetchApp.fetch('https://graph.facebook.com/v21.0/'+encodeURIComponent(id),{headers:h,muteHttpExceptions:true}).getContentText()||'{}');if(!meta.url)throw Error('Photo could not be downloaded from WhatsApp');
+ const blob=UrlFetchApp.fetch(meta.url,{headers:h}).getBlob();const ext=String(meta.mime_type||'image/jpeg').split('/')[1]||'jpg';blob.setName(name+'.'+ext.replace(/[^a-z0-9]/gi,''));
+ const f=DriveApp.getFolderById(CFG.driveFolderId).createFile(blob);try{f.setSharing(DriveApp.Access.ANYONE_WITH_LINK,DriveApp.Permission.VIEW);}catch(e){}return f.getUrl();}
+function waWebhook_(p){(p.entry||[]).forEach(en=>(en.changes||[]).forEach(ch=>{const v=ch.value||{};(v.messages||[]).forEach(m=>{try{waIncoming_(m);}catch(e){console.log('WhatsApp reply failed: '+e.message);}});}));}
+function waIncoming_(m){const cache=CacheService.getScriptCache();if(m.id){if(cache.get('wa:'+m.id))return;cache.put('wa:'+m.id,'1',21600);} // Meta may resend the same event
+ const from=waNum_(m.from),log=(visit,party,person,status,details)=>waLog_([new Date(),visit||'',party||'',person||'',from,'Reply',status,details||'','whatsapp']),say=t=>{try{waText_(from,t);}catch(e){console.log('WhatsApp text failed: '+e.message);}};
+ let payload='',title='';
+ if(m.type==='button'&&m.button){payload=m.button.payload||'';title=m.button.text||'';}
+ else if(m.type==='interactive'&&m.interactive&&m.interactive.button_reply){payload=m.interactive.button_reply.id||'';title=m.interactive.button_reply.title||'';}
+ const act=String(payload).match(/^(DONE|RESCH)\|(.{1,40})$/);
+ const lock=LockService.getScriptLock();lock.waitLock(30000);
+ try{
+  if(act){const visitNo=act[2].trim(),x=waVisitRow_(visitNo);
+   if(!x){log(visitNo,'','','Ignored','Visit not found');return;}
+   let book={};try{book=waBook_();}catch(e){}
+   if(book[aiLc_(x.person)]!==from){log(visitNo,x.party,x.person,'Ignored','Button pressed from a number that is not this sales person');return;}
+   if(x.v[VISIT_.actual-1]){log(visitNo,x.party,x.person,'Ignored','Visit already completed in the app');say('ℹ️ '+x.party+' ('+visitNo+') ka visit pehle hi complete ho chuka hai.');return;}
+   if(act[1]==='RESCH'){const cell=x.s.getRange(x.row,VISIT_.planned);if(cell.getFormula()){log(visitNo,x.party,x.person,'Failed','Planned date has a formula - not changed');return;}
+    const t=new Date(Date.now()+86400000),next=new Date(Utilities.formatDate(t,CFG.tz,'yyyy-MM-dd')+'T10:00:00+05:30'),old=x.v[VISIT_.planned-1];
+    cell.setValue(next).setNumberFormat('MM/dd/yyyy HH:mm:ss');SpreadsheetApp.flush();waSess_(from,null);
+    log(visitNo,x.party,x.person,'Rescheduled (WhatsApp)','Planned '+(old||'(blank)')+' -> '+Utilities.formatDate(next,CFG.tz,'dd/MM/yyyy'));
+    say('🕒 Done '+x.person+' Ji. '+x.party+' ('+visitNo+') ka visit '+waLongDate_(next)+' par shift kar diya hai. Kal subah reminder aa jaayega.');return;}
+   // DONE -> start the bot: step 1 = location
+   waSess_(from,{visit:visitNo,step:'loc'});log(visitNo,x.party,x.person,'Visit Completed (WhatsApp)','Bot started: asking location');
+   try{waLocMsg_(from,'✅ Thank you '+x.person+' Ji!\n'+x.party+' ('+visitNo+')\n\nStep 1/3 📍 Neeche "Send location" dabakar apni abhi ki location bhejiye (party ke premises se).');}catch(e){say('Step 1/3 📍 Please 📎 > Location > "Send your current location" bhejiye.');}
+   return;}
+  const sess=waSess_(from);
+  const text=((m.text&&m.text.body)||'').trim();
+  if(sess&&/^(cancel|stop|band|ruko)$/i.test(text)){waSess_(from,null);say('❌ Visit report band kar diya. Dobara shuru karne ke liye reminder message mein "Visit Completed" dabaiye ya app mein details bhariye.');return;}
+  if(!sess){log('','','','Received',text||m.type);return;}
+  const x=waVisitRow_(sess.visit);if(!x||x.v[VISIT_.actual-1]){waSess_(from,null);say('ℹ️ Ye visit pehle hi complete ho chuka hai.');return;}
+  if(sess.step==='loc'){
+   if(m.type!=='location'||!m.location){say('📍 Please location bhejiye: neeche "Send location" button, ya 📎 > Location > "Send your current location".');return;}
+   const L=m.location,addr=[L.name,L.address].filter(Boolean).join(', '),val=(addr?addr+' | ':'')+'https://maps.google.com/?q='+L.latitude+','+L.longitude;
+   x.s.getRange(x.row,VF_.loc).setValue(direct_safe_(val));SpreadsheetApp.flush();waSess_(from,{visit:sess.visit,step:'photo'});log(sess.visit,x.party,x.person,'Location received',val);
+   say('✅ Location mil gayi.\n\nStep 2/3 📷 Ab Gate Pass ki photo bhejiye (camera se photo kheench kar bhejein).');return;}
+  if(sess.step==='photo'){
+   const media=m.type==='image'?m.image:(m.type==='document'&&m.document&&/^image\//.test(m.document.mime_type||'')?m.document:null);
+   if(!media){say('📷 Please Gate Pass ki photo bhejiye (image). Text nahi chalega.');return;}
+   const url=waSaveMedia_(media.id,'GatePass-'+sess.visit+'-'+Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd-HHmmss'));
+   x.s.getRange(x.row,VF_.photo).setValue(url);SpreadsheetApp.flush();waSess_(from,{visit:sess.visit,step:'form'});log(sess.visit,x.party,x.person,'Photo received',url);
+   say('✅ Photo save ho gayi.\n\nStep 3/3 📝 Ab baaki details (Person Met, Designation, Requirements, Factory Condition, Vendor, Visit Date, Remarks) is form mein bharein:\n'+vfLink_(sess.visit)+'\n\nForm submit karte hi visit complete ho jaayega.');return;}
+  if(sess.step==='form'){say('📝 Bas form bharna baaki hai:\n'+vfLink_(sess.visit));return;}
+ }finally{lock.releaseLock();}}
+
+// ---- Google Form for the visit details ----------------------------------------------------------
+const VF_TITLES={visit:'Visit No.',code:'Check Code',met:'Person Met',desig:'Designation / Post',req:'Upcoming Requirements',factory:'Factory Condition',vendor:'Existing Refractory Vendor',date:'Visit Date',remarks:'Remarks / Additional Information'};
+/** Run once from the editor: creates the "Marketing Visit Report" Google Form, links its responses to this spreadsheet and installs the submit trigger. */
+function setupVisitForm(){const pr=PropertiesService.getScriptProperties();pr.setProperty('SPREADSHEET_ID',ss_().getId());let form=null;const old=pr.getProperty('VISIT_FORM_ID');if(old){try{form=FormApp.openById(old);}catch(e){form=null;}}
+ if(!form){form=FormApp.create('Marketing Visit Report - Pasmin');form.setDescription('Customer visit details. Visit No. aur Check Code pehle se bhare hain - inhe na badlein.').setConfirmationMessage('✅ Thank you! Aapka visit report save ho gaya hai.').setAllowResponseEdits(false).setLimitOneResponsePerUser(false);
+  form.addTextItem().setTitle(VF_TITLES.visit).setRequired(true);
+  form.addTextItem().setTitle(VF_TITLES.code).setHelpText('Do not change').setRequired(true);
+  form.addTextItem().setTitle(VF_TITLES.met).setRequired(true);
+  form.addTextItem().setTitle(VF_TITLES.desig).setRequired(true);
+  form.addParagraphTextItem().setTitle(VF_TITLES.req);
+  form.addParagraphTextItem().setTitle(VF_TITLES.factory);
+  form.addTextItem().setTitle(VF_TITLES.vendor);
+  form.addDateItem().setTitle(VF_TITLES.date).setRequired(true);
+  form.addParagraphTextItem().setTitle(VF_TITLES.remarks);
+  try{form.setDestination(FormApp.DestinationType.SPREADSHEET,ss_().getId());}catch(e){console.log('Response sheet not linked: '+e.message);}
+  pr.setProperty('VISIT_FORM_ID',form.getId());}
+ const items=form.getItems(),find=t=>items.find(i=>i.getTitle()===t);const iv=find(VF_TITLES.visit).asTextItem(),ic=find(VF_TITLES.code).asTextItem();
+ const pre=form.createResponse().withItemResponse(iv.createResponse('__VISIT__')).withItemResponse(ic.createResponse('__CODE__')).toPrefilledUrl();
+ pr.setProperty('VISIT_FORM_PREFILL',pre);
+ ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='onVisitFormSubmit').forEach(t=>ScriptApp.deleteTrigger(t));
+ ScriptApp.newTrigger('onVisitFormSubmit').forForm(form).onFormSubmit().create();
+ const m='Visit form ready.\n  Edit form: '+form.getEditUrl()+'\n  Example link (VIS-000): '+vfLink_('VIS-000');console.log(m);return m;}
+/** Form submit trigger: saves the details into the Customer Visit row and completes the "Customer Visit" step. */
+function onVisitFormSubmit(e){const ans={};e.response.getItemResponses().forEach(r=>{ans[r.getItem().getTitle()]=r.getResponse();});
+ const visitNo=String(ans[VF_TITLES.visit]||'').trim().toUpperCase(),code=String(ans[VF_TITLES.code]||'').trim(),logf=(st,d,x)=>waLog_([new Date(),visitNo,x?x.party:'',x?x.person:'','','Form',st,d||'','form']);
+ if(!visitNo||code!==vfCode_(visitNo)){logf('Ignored','Wrong Visit No. / Check Code');return;}
+ const lock=LockService.getScriptLock();lock.waitLock(30000);let x=null;
+ try{x=waVisitRow_(visitNo);if(!x){logf('Ignored','Visit not found');return;}if(x.v[VISIT_.actual-1]){logf('Ignored','Visit already completed',x);return;}
+  const d=String(ans[VF_TITLES.date]||''),dm=d.match(/^(\d{4})-(\d{2})-(\d{2})$/),dateTxt=dm?dm[3]+'/'+dm[2]+'/'+dm[1]:d;
+  const t=k=>String(ans[VF_TITLES[k]]||'').trim();
+  const fields={[VF_.met]:t('met'),[VF_.desig]:t('desig'),[VF_.req]:t('req'),[VF_.factory]:t('factory'),[VF_.vendor]:t('vendor'),[VF_.date]:dateTxt,[VF_.remarks]:t('remarks')};
+  Object.keys(fields).forEach(k=>{if(!fields[k])delete fields[k];});
+  const p={sheet:VISIT_.sheet,stage:1,row:x.row,revision:direct_hash_(x.v),fields};
+  const res=direct_save_(p);visitAfterSave_(p,res);
+  const miss=[!x.v[VF_.loc-1]?'location':'',!x.v[VF_.photo-1]?'gate pass photo':''].filter(Boolean);
+  logf('Visit saved (Form)',miss.length?'Missing: '+miss.join(', '):'Location + photo + form',x);
+  let to='';try{to=waBook_()[aiLc_(x.person)]||'';}catch(e){}
+  if(to){waSess_(to,null);try{waText_(to,'🎉 '+x.party+' ('+visitNo+') ka visit report save ho gaya. Thank you '+x.person+' Ji!');}catch(e){}}
+ }catch(err){logf('Failed',err.message,x);}finally{lock.releaseLock();}}
+
+// ---- CRR Status (column N) is filled by the app: Open -> Order Received / Order Not Received ----
+function crrStatusOf_(v){const lc=x=>String(x||'').trim().toLowerCase();if(lc(v[9])==='yes'||lc(v[27])==='order received')return 'Order Received';if(lc(v[27])==='order not received')return 'Order Not Received';return 'Open';}
+/** Run once from the editor (select syncCrrStatus > Run): fills Status (col N) for every existing CRR enquiry. */
+function syncCrrStatus(){const c=DIRECT_SCHEMA['Crr'],s=direct_sheet_('Crr'),last=s.getLastRow();if(last<=c.header)return 'No CRR rows';
+ const r=s.getRange(c.header+1,1,last-c.header,c.width),v=r.getDisplayValues(),f=s.getRange(c.header+1,14,last-c.header,1).getFormulas();let n=0;const count={};
+ const lock=LockService.getScriptLock();lock.waitLock(30000);try{v.forEach((row,i)=>{if(!row[c.id-1]||f[i][0])return;const st=crrStatusOf_(row);count[st]=(count[st]||0)+1;if(row[13]!==st){s.getRange(c.header+1+i,14).setValue(st);n++;}});SpreadsheetApp.flush();}finally{lock.releaseLock();}
+ const m='CRR Status updated in '+n+' rows. Now: '+Object.keys(count).map(k=>k+' '+count[k]).join(', ');console.log(m);return m;}
