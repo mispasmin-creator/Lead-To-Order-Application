@@ -14,7 +14,7 @@ function doPost(e){try{
  if(p&&p.object==='whatsapp_business_account'){try{waWebhook_(p);}catch(x){console.log('WhatsApp webhook failed: '+x.message);}return jsonApi_({ok:true});} // button replies from salesmen
  const open={authStatus,login,setupFirstAdmin};
  if(Object.prototype.hasOwnProperty.call(open,p.action))return jsonApi_({ok:true,data:open[p.action](p.payload)});
- const actions={originalHealth,originalList,originalSave,uploadFile,masterData,usersList,userSave,callHistory,aiAsk,waVisit};
+ const actions={originalHealth,originalList,originalSave,uploadFile,masterData,usersList,userSave,callHistory,aiAsk,waVisit,checklistData,masterAdd};
  if(!Object.prototype.hasOwnProperty.call(actions,p.action))throw Error('Unknown API action');
  ME_=session_(p.token);
  if((p.action==='usersList'||p.action==='userSave')&&ME_.role!=='Admin')throw Error('Admin access required');
@@ -58,6 +58,15 @@ function userSave(p){if(!p)throw Error('Missing data');const username=String(p.u
  SpreadsheetApp.flush();return {row,username};}finally{lock.releaseLock();}}
 /** Dropdown lists from the master sheet: row 1 = headers, each column = one list (blank/duplicate values skipped). */
 function masterData(){const s=ss_().getSheetByName(CFG.masterSheet);if(!s)throw Error('Data not found: '+CFG.masterSheet);const v=s.getDataRange().getDisplayValues();const headers=(v[0]||[]).map(h=>String(h).trim());const lists={};headers.forEach((h,c)=>{if(!h)return;const seen=new Set(),out=[];for(let r=1;r<v.length;r++){const x=String(v[r][c]).trim();if(x&&!seen.has(x.toLowerCase())){seen.add(x.toLowerCase());out.push(x);}}lists[h]=out;});return {headers,lists};}
+/** "+ Add new" in a dropdown: appends a new Party / Product / Sales Person name to its Pasmin Master column (skipped if it is already there). p = {list, value} */
+function masterAdd(p){const list=String(p&&p.list||'').trim(),value=String(p&&p.value||'').replace(/\s+/g,' ').trim();
+ if(!value||value.length>150)throw Error('Name: 1-150 characters');if(!/party|product|sales? ?person|sale person/i.test(list)||/whatsapp|number|mobile|phone|contact|email/i.test(list))throw Error('This list cannot be changed from the app');
+ const lock=LockService.getScriptLock();lock.waitLock(30000);try{const s=ss_().getSheetByName(CFG.masterSheet);if(!s)throw Error('Data not found: '+CFG.masterSheet);
+  const heads=s.getRange(1,1,1,s.getLastColumn()).getDisplayValues()[0].map(h=>String(h).trim()),c=heads.indexOf(list)+1;if(!c)throw Error('Column not found in '+CFG.masterSheet+': '+list);
+  const last=s.getLastRow(),vals=last>1?s.getRange(2,c,last-1,1).getDisplayValues().map(r=>String(r[0]).trim()):[];
+  if(vals.some(x=>x.toLowerCase()===value.toLowerCase()))return {added:false,exists:true,value};
+  let row=1;vals.forEach((x,i)=>{if(x)row=i+2;});row++;if(row>s.getMaxRows())s.insertRowsAfter(s.getMaxRows(),row-s.getMaxRows());
+  s.getRange(row,c).setValue(direct_safe_(value));SpreadsheetApp.flush();return {added:true,row,value};}finally{lock.releaseLock();}}
 /** Run once from the editor: adds the Lead call-tracker headers (columns S-Y, header row 6) if they are blank. */
 function setupLeadCallTracker(){const c=DIRECT_SCHEMA.Lead,s=ss_().getSheetByName('Lead');if(!s)throw Error('Data not found: Lead');if(s.getMaxColumns()<c.width)s.insertColumnsAfter(s.getMaxColumns(),c.width-s.getMaxColumns());const r=s.getRange(c.header,19,1,7),cur=r.getDisplayValues()[0];if(cur.some(x=>String(x).trim()))throw Error('Lead S6:Y6 already has text: '+cur.join(' | ')+'. Check before overwriting.');r.setValues([c.headers.slice(18,25)]).setFontWeight('bold');return 'Lead call tracker headers added';}
 /** Run once from the editor (select authorizeDrive > Run) to grant Drive access. */
@@ -137,8 +146,9 @@ function parseDayFirst_(raw,disp){if(raw instanceof Date&&!isNaN(raw))return raw
 const sameParty_=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCase();
 // Create or update the open visit for one KYC row (values = display row, raw = raw row).
 function scheduleVisit_(values,raw){const freq=Number(String(values[KYC_.freq-1]).trim()),last=parseDayFirst_(raw[KYC_.last-1],values[KYC_.last-1]),party=String(values[KYC_.party-1]).trim();
- if(!party||!last||!(freq>0))return null;
- const next=new Date(last.getTime()+freq*86400000);const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),lastRow=s.getLastRow();
+ if(!party||(!VR_NEXT_&&(!last||!(freq>0))))return null;
+ const next=VR_NEXT_||new Date(last.getTime()+freq*86400000); // report Next Visit Date wins over the KYC frequency
+ const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),lastRow=s.getLastRow();
  if(lastRow>c.header){const v=s.getRange(c.header+1,1,lastRow-c.header,c.width).getDisplayValues(),f=s.getRange(c.header+1,VISIT_.planned,lastRow-c.header,1).getFormulas();
   for(let i=0;i<v.length;i++){if(v[i][VISIT_.id-1]&&sameParty_(v[i][VISIT_.party-1],party)&&!v[i][VISIT_.actual-1]){ // open visit already there -> just keep its date in sync
     if(!f[i][0]){const cell=s.getRange(c.header+1+i,VISIT_.planned);cell.setValue(next).setNumberFormat('MM/dd/yyyy HH:mm:ss');}return {row:c.header+1+i,updated:true,next};}}}
@@ -284,9 +294,10 @@ function aiRunTool_(name,a){a=a||{};const lim=(x,d,m)=>Math.max(1,Math.min(m,Num
  if(name==='records_by_date'){const rg=aiRange_(a),out=[];pick.forEach(n=>{const c=DIRECT_SCHEMA[n],ti=aiTsCol_(c);if(ti==null)return;const rows=aiRows_(n).filter(r=>aiIn_(r.values[ti],rg));out.push({module:n,count:rows.length,records:rows.slice(-lim(a.limit,15,40)).reverse().map(r=>Object.assign(aiBrief_(n,r),{created:r.values[ti]}))});});return {from:a.from||'any',to:a.to||'any',modules:out.filter(x=>x.count>0),total:out.reduce((s,x)=>s+x.count,0)};}
  if(name==='orders_received'){const rg=aiRange_(a),out=[];
   if(canSheet_('Crr'))aiRows_('Crr').forEach(r=>{const v=r.values;let d=null;if(aiLc_(v[27])==='order received')d=v[25]||v[0];else if(aiLc_(v[9])==='yes')d=v[0];if(d&&aiIn_(d,rg))out.push(Object.assign(aiBrief_('Crr',r),{type:'CRR',order_date:d,product:v[4],qty:v[5]}));});
-  if(canSheet_('Nbd Enquiry'))aiRows_('Nbd Enquiry').forEach(r=>{const v=r.values;if(aiLc_(v[35])!=='order received')return;const d=v[38]||v[33]||v[0];if(aiIn_(d,rg))out.push(Object.assign(aiBrief_('Nbd Enquiry',r),{type:'NBD',order_date:d,product:v[21]||v[2],qty:v[10]}));});
+  if(canSheet_('Nbd Enquiry'))aiRows_('Nbd Enquiry').forEach(r=>{const v=r.values;if(aiLc_(v[35])!=='order received')return;const d=v[38]||v[33]||v[0];if(aiIn_(d,rg))out.push(Object.assign(aiBrief_('Nbd Enquiry',r),{type:'NBD',order_date:d,product:v[21]||v[2],qty:v[10],unit:v[23]||''}));});
   return {from:a.from||'any',to:a.to||'any',count:out.length,orders:out.slice(0,lim(a.limit,40,100))};}
  if(/^o2c_/.test(name))return o2cTool_(name,a);
+ if(name==='checklist_tasks')return ckTool_(a);
  return {error:'unknown tool '+name};}
 const AI_TOOLS=[
  {type:'function',function:{name:'overview',description:'Counts per module: total records and pending / overdue work per step. Use for "how many", "summary", "status of the business".',parameters:{type:'object',properties:{module:{type:'string',description:'Optional exact module name'}}}}},
@@ -302,14 +313,15 @@ function aiSystem_(){const now=new Date(),iso=Utilities.formatDate(now,CFG.tz,'y
  +'Date facts: today = '+iso+', yesterday (kal) = '+Utilities.formatDate(new Date(now.getTime()-86400000),CFG.tz,'yyyy-MM-dd')+', this week = '+mon+' to '+iso+' (Monday start), this month = '+m1+' to '+iso+'. '
  +'Which tool: new leads/enquiries/offers/visits in a period -> records_by_date; orders won -> orders_received; open / overdue work -> pending_tasks; totals -> overview; one customer -> customer_profile; a specific ID or text -> search_records; NBD call notes -> call_history. Never use pending_tasks to count new enquiries or orders. '
  +'Rules: always use the tools to get real data before answering - never invent data. Write record IDs exactly as stored (e.g. LE-12, NBD-015, VIS-003) so the app can link them, and dates as dd/mm/yyyy. '
- +'Style: reply in the user language (Hinglish is fine). Start with a one-line answer in bold. For 3+ records use a markdown table (max 12 rows, columns like ID | Party | Sales person | Date | Status) instead of long bullet lists; never repeat field labels per record. Keep it short, no filler, end with at most one helpful follow-up suggestion. '
+ +'Style: reply in the user language (Hinglish is fine). Start with a one-line answer in bold. For 3+ records use a markdown table (columns like ID | Party | Sales person | Date | Status) instead of long bullet lists; when the user asks for a list, show EVERY row the tool returned (never cut it to a few rows) and state the exact total count first; never repeat field labels per record. Keep it short, no filler, end with at most one helpful follow-up suggestion. '
  +'You can only read data. If the user wants to change something, tell them which module and step to open in the app. '
- +'When asked to draft a WhatsApp / email / follow-up message, write it ready to send, polite and short. If a tool returns no data, say so plainly.'
+ +'When asked to draft a WhatsApp / email / follow-up message, write it ready to send, polite and short. If a tool returns no data, say so plainly. If the user asks for a PDF / Excel / export / download / copy, do NOT say you cannot: show the data as a markdown table and tell them to click the "PDF" or "Excel" button below your answer (Copy pastes the table into Excel / Word / WhatsApp).'
  +(o2cOn_()?' ORDER TO COLLECTION (separate system): real customer purchase orders (PO) with Delivery Order numbers like DO-778, their dispatches, deliveries, bills and material returns. Firms there: RKL ORDER, PMMPL ORDER, PURAB ORDER. '
- +'Use o2c_orders for orders received / pending qty / cancelled orders / order value (count orders by orders_count = distinct DO numbers, not product lines); o2c_dispatches for dispatches (trucks, transporter); o2c_bills for bills made (bill no., bill date, billed qty and basic value) - kal / aaj / week / month bills; o2c_order_status for the full story of one DO number; o2c_returns for material returns; o2c_payments for PI / advance / retention payments; o2c_party for party master details (GST, address, category). '
- +'Questions about "orders", "PO", "DO", "dispatch", "bill", "invoice", "pending qty", "return" mean Order to Collection; orders_received is only for orders won from CRR / NBD enquiries. "kal" = yesterday, "aaj" = today. Write DO numbers exactly (DO-778). Bill value is qty x order rate (basic, before GST) - say so. Payment against bills is not tracked there - say so if asked about outstanding / collection.':'');}
+ +'Use o2c_process for "kis step pe kitna kaam pending hai" / process status / which step is stuck (show a table Group | Step | Pending, skip steps with 0 unless asked; for the list of one step pass step); o2c_orders for orders received / pending qty / cancelled orders / order value (report pending / order counts as BOTH product_lines (items, e.g. 45 pending items) and orders_count (distinct DO numbers, e.g. 26 DO); list rows with DO no., party, product, pending qty); o2c_dispatches for dispatches (trucks, transporter); o2c_bills for bills made (bill no., bill date, billed qty and basic value) - kal / aaj / week / month bills; o2c_order_status for the full story of one DO number; o2c_returns for material returns; o2c_payments for PI / advance / retention payments; o2c_party for party master details (GST, address, category). '
+ +'Questions about "orders", "PO", "DO", "dispatch", "bill", "invoice", "pending qty", "return" mean Order to Collection; orders_received is only for orders won from CRR / NBD enquiries. "kal" = yesterday, "aaj" = today. Write DO numbers exactly (DO-778). Bill value is qty x order rate (basic, before GST) - say so. UNITS: always write the unit next to every qty (e.g. 455.57 MT, 5040 PCS); NEVER add quantities of different units together - give one total per unit (use the *_by_unit fields). Payment against bills is not tracked there - say so if asked about outstanding / collection.':'')
+ +(canSheet_(CK_.module)?' CHECKLIST & DELEGATION: tasks given to sales persons (recurring checklist + one-time delegation). Use checklist_tasks for questions like "Ajay ke pending checklist", "overdue delegation", "kis sales person ke kitne task pending". This data is read-only; tasks are completed in the Sales Check List app.':'');}
 // Tools offered to the model: the Order to Collection tools only for users with that module (and when it is connected)
-function aiTools_(){return o2cOn_()?AI_TOOLS.concat(O2C_TOOLS):AI_TOOLS;}
+function aiTools_(){let t=o2cOn_()?AI_TOOLS.concat(O2C_TOOLS):AI_TOOLS;if(canSheet_(CK_.module))t=t.concat([CK_TOOL]);return t;}
 
 // ==== Order to Collection (Supabase project "New_Order_To_Collection") - READ ONLY ==================
 // Setup: Apps Script > Project Settings > Script Properties - the same two values as the O2C app .env:
@@ -342,43 +354,51 @@ function o2cRow_(r){const o={};Object.keys(r).forEach(k=>{let v=r[k];if(v===null
  if(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}.*)?$/.test(v))v=v.slice(8,10)+'/'+v.slice(5,7)+'/'+v.slice(0,4);
  else if(typeof v==='string'&&/^https?:\/\//.test(v))v='(file)';else if(typeof v==='string'&&v.length>200)v=v.slice(0,200)+'...';o[k]=v;});return o;}
 const o2cNum_=x=>Number(x)||0,o2cRound_=x=>Math.round(x*100)/100;
+// Units (Type Of Measurement: MT, PCS, KG, SQN, ROLL, LTR...) are never added together - every qty total is per unit
+const o2cUnit_=x=>{const u=String(x==null?'':x).trim().toUpperCase();return u||'UNKNOWN';};
+function o2cByUnit_(rows,unitOf,fields){const o={};rows.forEach(r=>{const u=unitOf(r),t=o[u]||(o[u]={lines:0});t.lines++;Object.keys(fields).forEach(k=>{t[k]=o2cRound_((t[k]||0)+o2cNum_(fields[k](r)));});});return o;}
 function o2cRange_(f,col,a,isDate){const d1=o2cDay_(a.from),d2=o2cDay_(a.to);if(d1)f.push([col,'gte.'+d1+(isDate?'':'T00:00:00')]);if(d2)f.push([col,'lte.'+d2+(isDate?'':'T23:59:59')]);}
 // quoted list for an in.(...) filter
 const o2cIn_=arr=>'in.('+arr.map(x=>'"'+String(x).replace(/["\\]/g,'')+'"').join(',')+')';
 // ORDER RECEIPT rows by id (batches), for rates of dispatched lines
 function o2cById_(ids,cols){const u=[...new Set(ids.filter(x=>x!=null&&x!==''))],out={};for(let i=0;i<u.length;i+=150){o2cGet_(O2C_T.orders,['id'].concat(cols),[['id','in.('+u.slice(i,i+150).map(Number).filter(Number.isFinite).join(',')+')']],null,1000).forEach(r=>out[r.id]=r);}return out;}
-const O2C_ORDER_COLS=['id','Timestamp','DO-Delivery Order No.','PARTY PO NO (As Per Po Exact)','Party PO Date','Party Names','Product Name','Quantity','Rate Of Material','Total PO Basic Value','Firm Name','Marketing Mangager Name','Delivered','Pending Qty','Cancelled Qty','logistics_status','Expected Delivery Date','order_cancelled_at','order_cancelled_reason','Type Of Transporting','Payment to Be Taken','Advance','Lead Time For Collection Of Final Payment'];
-const O2C_DISP_COLS=['Timestamp','D-Sr Number','Delivery Order No.','Party Name','Product Name','Qty To Be Dispatched','Date Of Dispatch','Actual Truck Qty','Transporter Name','Truck No.','Bilty No.','Bill Number','Bill Date','Actual1','Actual2','Actual3','Actual4','Remarks'];
+const O2C_ORDER_COLS=['id','Timestamp','DO-Delivery Order No.','PARTY PO NO (As Per Po Exact)','Party PO Date','Party Names','Product Name','Quantity','Rate Of Material','Type Of Measurement','Total PO Basic Value','Firm Name','Marketing Mangager Name','Delivered','Pending Qty','Cancelled Qty','logistics_status','Expected Delivery Date','order_cancelled_at','order_cancelled_reason','Type Of Transporting','Payment to Be Taken','Advance','Lead Time For Collection Of Final Payment'];
+const O2C_DISP_COLS=['po_id','Timestamp','D-Sr Number','Delivery Order No.','Party Name','Product Name','Qty To Be Dispatched','Date Of Dispatch','Actual Truck Qty','Transporter Name','Truck No.','Bilty No.','Bill Number','Bill Date','Actual1','Actual2','Actual3','Actual4','Remarks'];
 const O2C_RECV_COLS=['Order No.','Bill No.','Bill Date','Party Name','Total Bill Amount','Material Received Date','Grn Number','Receipt Qty'];
 // Bills = DISPATCH rows that have a Bill Number, grouped per bill. Value = dispatched qty x order rate (basic).
 function o2cBills_(f,limit){const rows=o2cGet_(O2C_T.dispatch,['id','Bill Number','Bill Date','Delivery Order No.','Party Name','Product Name','Actual Truck Qty','Qty To Be Dispatched','Transporter Name','Truck No.','po_id'],[['Bill Number','not.is.null']].concat(f),'Bill Date',5000).filter(r=>String(r['Bill Number']).trim());
- const ord=o2cById_(rows.map(r=>r.po_id),['Rate Of Material','Firm Name','Marketing Mangager Name']),bills={};
+ const ord=o2cById_(rows.map(r=>r.po_id),['Rate Of Material','Firm Name','Marketing Mangager Name','Type Of Measurement']),bills={};
  rows.forEach(r=>{const k=String(r['Bill Number']).trim()+'|'+(r['Bill Date']||'')+'|'+r['Delivery Order No.'];const o=ord[r.po_id]||{},qty=o2cNum_(r['Actual Truck Qty']||r['Qty To Be Dispatched']),rate=o2cNum_(o['Rate Of Material']);
-  const b=bills[k]||(bills[k]={bill_no:String(r['Bill Number']).trim(),bill_date:r['Bill Date'],do_no:r['Delivery Order No.'],party:r['Party Name'],firm:o['Firm Name']||'',sales_person:o['Marketing Mangager Name']||'',transporter:r['Transporter Name']||'',truck:r['Truck No.']||'',qty:0,value:0,products:[]});
-  b.qty+=qty;b.value+=qty*rate;if(b.products.indexOf(r['Product Name'])<0)b.products.push(r['Product Name']);});
- let list=Object.values(bills).map(b=>Object.assign(b,{qty:o2cRound_(b.qty),value:o2cRound_(b.value),products:b.products.join(', ')}));
+  const b=bills[k]||(bills[k]={bill_no:String(r['Bill Number']).trim(),bill_date:r['Bill Date'],do_no:r['Delivery Order No.'],party:r['Party Name'],firm:o['Firm Name']||'',sales_person:o['Marketing Mangager Name']||'',transporter:r['Transporter Name']||'',truck:r['Truck No.']||'',qty:{},value:0,products:[]});
+  const u=o2cUnit_(o['Type Of Measurement']);b.qty[u]=o2cRound_((b.qty[u]||0)+qty);b.value+=qty*rate;if(b.products.indexOf(r['Product Name'])<0)b.products.push(r['Product Name']);});
+ let list=Object.values(bills).map(b=>Object.assign(b,{qty:Object.keys(b.qty).map(u=>b.qty[u]+' '+u).join(' + '),qty_by_unit:b.qty,value:o2cRound_(b.value),products:b.products.join(', ')}));
  list.sort((x,y)=>String(y.bill_date||'').localeCompare(String(x.bill_date||''))||(Number(y.bill_no)||0)-(Number(x.bill_no)||0));
  // material received / GRN from POST DELIVERY
  const top=list.slice(0,limit);if(top.length){try{const rec={};o2cGet_(O2C_T.received,O2C_RECV_COLS,[['Bill No.',o2cIn_(top.map(b=>b.bill_no))]],'Bill Date',500).forEach(r=>{rec[String(r['Bill No.']).trim()+'|'+r['Order No.']]=r;});
   top.forEach(b=>{const r=rec[b.bill_no+'|'+b.do_no];if(r){b.material_received=r['Material Received Date']||'';b.grn=r['Grn Number']||'';if(o2cNum_(r['Total Bill Amount']))b.bill_amount_entered=o2cNum_(r['Total Bill Amount']);}});}catch(e){}}
- return {bills_count:list.length,total_qty:o2cRound_(list.reduce((s,b)=>s+b.qty,0)),total_value_basic:o2cRound_(list.reduce((s,b)=>s+b.value,0)),value_note:'value = billed (dispatched) qty x order rate, basic value before GST / freight',bills:top.map(o2cRow_)};}
-function o2cTool_(name,a){if(!canSheet_(O2C_MODULE))return {error:'This user has no access to Order to Collection'};const lim=(x,d,m)=>Math.max(1,Math.min(m,Number(x)||d));
+ const qtyU={};list.forEach(b=>Object.keys(b.qty_by_unit).forEach(u=>{qtyU[u]=o2cRound_((qtyU[u]||0)+b.qty_by_unit[u]);}));list.forEach(b=>delete b.qty_by_unit);
+ return {bills_count:list.length,total_qty_by_unit:qtyU,total_value_basic:o2cRound_(list.reduce((s,b)=>s+b.value,0)),value_note:'value = billed (dispatched) qty x order rate, basic value before GST / freight',bills:top.map(o2cRow_)};}
+function o2cTool_(name,a){if(!canSheet_(O2C_MODULE))return {error:'This user has no access to Order to Collection'};if(name==='o2c_process')return o2cProcess_(a);const lim=(x,d,m)=>Math.max(1,Math.min(m,Number(x)||d));
  const party=o2cTxt_(a.party),dn=o2cTxt_(a.do_no).toUpperCase();
  if(name==='o2c_orders'){const f=[];if(party)f.push(['Party Names','ilike.*'+party+'*']);if(dn)f.push(['DO-Delivery Order No.','eq.'+dn]);
   if(o2cTxt_(a.po_no))f.push(['PARTY PO NO (As Per Po Exact)','ilike.*'+o2cTxt_(a.po_no)+'*']);if(o2cTxt_(a.product))f.push(['Product Name','ilike.*'+o2cTxt_(a.product)+'*']);
   if(o2cTxt_(a.sales_person))f.push(['Marketing Mangager Name','ilike.*'+o2cTxt_(a.sales_person)+'*']);if(o2cTxt_(a.firm))f.push(['Firm Name','ilike.*'+o2cTxt_(a.firm)+'*']);
-  if(a.status==='pending'){f.push(['Pending Qty','gt.0']);f.push(['order_cancelled_at','is.null']);}else if(a.status==='cancelled')f.push(['order_cancelled_at','not.is.null']);
+  // Pending: "Pending Qty" is blank on orders with no dispatch yet, so pending = Pending Qty, or Qty - Delivered - Cancelled when it is blank
+  if(a.status==='pending')f.push(['order_cancelled_at','is.null']);else if(a.status==='cancelled')f.push(['order_cancelled_at','not.is.null']);
   o2cRange_(f,'Timestamp',a,false);
-  const rows=o2cGet_(O2C_T.orders,O2C_ORDER_COLS,f,'Timestamp',3000),live=rows.filter(r=>!r.order_cancelled_at);
+  const pend=r=>{const pq=r['Pending Qty'];return pq===null||pq===undefined||pq===''?Math.max(0,o2cNum_(r.Quantity)-o2cNum_(r.Delivered)-o2cNum_(r['Cancelled Qty'])):Math.max(0,o2cNum_(pq));};
+  let rows=o2cGet_(O2C_T.orders,O2C_ORDER_COLS,f,'Timestamp',3000);rows.forEach(r=>{if(!r.order_cancelled_at)r['Pending Qty']=o2cRound_(pend(r));});
+  if(a.status==='pending')rows=rows.filter(r=>pend(r)>0.001);
+  const live=rows.filter(r=>!r.order_cancelled_at);
   const dos=new Set(rows.map(r=>r['DO-Delivery Order No.']).filter(Boolean));
   const liveDos=new Set(live.map(r=>r['DO-Delivery Order No.']).filter(Boolean));
   return {orders_count:dos.size,orders_count_excluding_cancelled:liveDos.size,product_lines:rows.length,cancelled_lines:rows.length-live.length,count_note:'one order = one DO number; an order can have several product lines',
-   totals_excluding_cancelled:{qty:o2cRound_(live.reduce((s,r)=>s+o2cNum_(r.Quantity),0)),line_value_qty_x_rate:o2cRound_(live.reduce((s,r)=>s+o2cNum_(r.Quantity)*o2cNum_(r['Rate Of Material']),0)),delivered:o2cRound_(live.reduce((s,r)=>s+o2cNum_(r.Delivered),0)),pending_qty:o2cRound_(live.reduce((s,r)=>s+Math.max(0,o2cNum_(r['Pending Qty'])),0))},
-   lines:rows.slice(0,lim(a.limit,25,60)).map(o2cRow_),note:rows.length>=3000?'only the newest 3000 lines were counted':undefined};}
+   totals_by_unit_excluding_cancelled:o2cByUnit_(live,r=>o2cUnit_(r['Type Of Measurement']),{qty:r=>r.Quantity,delivered:r=>r.Delivered,pending_qty:r=>pend(r)}),total_value_qty_x_rate:o2cRound_(live.reduce((s,r)=>s+o2cNum_(r.Quantity)*o2cNum_(r['Rate Of Material']),0)),unit_note:'qty totals are per unit (MT, PCS, KG...) - never add different units together',pending_note:'pending = Pending Qty, or Qty - Delivered - Cancelled when Pending Qty is blank (no dispatch yet)',
+   lines:rows.slice(0,lim(a.limit,a.status==='pending'?100:25,100)).map(r=>o2cRow_(a.status==='pending'?{DO:r['DO-Delivery Order No.'],Date:r.Timestamp,Party:r['Party Names'],Product:r['Product Name'],Unit:o2cUnit_(r['Type Of Measurement']),Qty:r.Quantity,Delivered:r.Delivered,'Pending Qty':r['Pending Qty'],Firm:r['Firm Name'],'Sales Person':r['Marketing Mangager Name'],Logistics:r.logistics_status}:Object.assign({},r,{'Type Of Measurement':o2cUnit_(r['Type Of Measurement'])}))),note:rows.length>=3000?'only the newest 3000 lines were counted':undefined};}
  if(name==='o2c_dispatches'){const f=[];if(party)f.push(['Party Name','ilike.*'+party+'*']);if(dn)f.push(['Delivery Order No.','eq.'+dn]);o2cRange_(f,'Timestamp',a,false);
   if(a.open_only)f.push(['Actual4','is.null']);
-  const rows=o2cGet_(O2C_T.dispatch,O2C_DISP_COLS,f,'Timestamp',3000);
-  return {count:rows.length,total_truck_qty:o2cRound_(rows.reduce((s,r)=>s+o2cNum_(r['Actual Truck Qty']),0)),dispatches:rows.slice(0,lim(a.limit,25,60)).map(o2cRow_)};}
+  const rows=o2cGet_(O2C_T.dispatch,O2C_DISP_COLS,f,'Timestamp',3000),ou=o2cById_(rows.map(r=>r.po_id),['Type Of Measurement']),unit=r=>o2cUnit_((ou[r.po_id]||{})['Type Of Measurement']);
+  return {count:rows.length,truck_qty_by_unit:o2cByUnit_(rows,unit,{qty:r=>r['Actual Truck Qty']}),dispatches:rows.slice(0,lim(a.limit,25,60)).map(r=>{const o=o2cRow_(Object.assign({},r,{Unit:unit(r)}));delete o.po_id;return o;})};}
  if(name==='o2c_bills'){const f=[];if(party)f.push(['Party Name','ilike.*'+party+'*']);if(dn)f.push(['Delivery Order No.','eq.'+dn]);if(o2cTxt_(a.bill_no))f.push(['Bill Number','eq.'+o2cTxt_(a.bill_no)]);o2cRange_(f,'Bill Date',a,true);
   return o2cBills_(f,lim(a.limit,30,80));}
  if(name==='o2c_order_status'){if(!dn)return {error:'do_no is required (e.g. DO-778)'};
@@ -397,7 +417,7 @@ function o2cTool_(name,a){if(!canSheet_(O2C_MODULE))return {error:'This user has
    bills:bills.bills,bills_total_value_basic:bills.total_value_basic,pi_payments:pi,material_returns:ret.map(o2cRow_)};}
  if(name==='o2c_returns'){const f=[];if(party)f.push(['Party Name','ilike.*'+party+'*']);if(dn)f.push(['D.O Number','eq.'+dn]);o2cRange_(f,'Time Stamp',a,false);
   const rows=o2cGet_(O2C_T.returns,['Time Stamp','Return No.','D.O Number','Party Name','Product Name','Qty','Qty Of Return Material','Reason Of Material Return','Condition of Material','Credit Note No.','Amount','Debit Note Number','Debit Note Amount','Management Status','Management Remarks'],f,'Time Stamp',2000);
-  return {count:rows.length,total_qty:o2cRound_(rows.reduce((s,r)=>s+o2cNum_(r.Qty),0)),returns:rows.slice(0,lim(a.limit,25,60)).map(o2cRow_)};}
+  return {count:rows.length,qty_note:'Material Return has no unit column - do not add up Qty across products',returns:rows.slice(0,lim(a.limit,25,60)).map(o2cRow_)};}
  if(name==='o2c_payments'){const f=[];if(party)f.push(['party_name','ilike.*'+party+'*']);if(o2cTxt_(a.po_no))f.push(['po_number','ilike.*'+o2cTxt_(a.po_no)+'*']);if(a.status==='pending')f.push(['status','eq.Pending']);else if(a.status==='received')f.push(['status','eq.Received']);
   const pi=o2cGet_(O2C_T.pi,['pi_number','po_number','party_name','firm_name','pi_type','slab_label','total_po_value','expected_amount','actual_amount','due_date','received_date','status','remarks'],f,'due_date',500);
   let ret=[];try{ret=o2cGet_(O2C_T.retention,['po_number','amount_received','status','remarks','updated_at'],[],'updated_at',200).map(o2cRow_);}catch(e){}
@@ -408,6 +428,7 @@ function o2cTool_(name,a){if(!canSheet_(O2C_MODULE))return {error:'This user has
   rows.forEach(r=>{const k=[r['Firm Name'],r['Party Name'],r['GST Number']].join('|');if(!seen[k]){seen[k]=1;out.push(o2cRow_(r));}});return {found:out.length,parties:out.slice(0,15)};}
  return {error:'unknown tool '+name};}
 const O2C_TOOLS=[
+ {type:'function',function:{name:'o2c_process',description:'Order to Collection: pending work at EVERY step of the order flow (Check PO, Received Accounts, Check for Delivery, Arrange Logistics, Logistics Approval, Dispatch Planning, Accounts Approval, Logistic, Load Material, Weighment Entry, Invoice, Sale Form 3, TC, Fullkitting, Bilty Update, Material Receipt, Material Return, Return of Material, Management Approval, Credit Note, Retention, Make PI, Received PI Payment) - same as the O2C Process Dashboard. Optional firm filter. Give step to also get the list of items pending at that step.',parameters:{type:'object',properties:{firm:{type:'string'},step:{type:'string'},limit:{type:'integer'}}}}},
  {type:'function',function:{name:'o2c_orders',description:'Order to Collection: customer purchase orders (one line per product, grouped by DO number). Filter by party, DO no., party PO no., product, sales person (marketing manager), firm, date range of order entry (YYYY-MM-DD) and status (pending = qty still to deliver, cancelled, all). Returns totals (qty, value, delivered, pending qty) and the newest lines.',parameters:{type:'object',properties:{party:{type:'string'},do_no:{type:'string'},po_no:{type:'string'},product:{type:'string'},sales_person:{type:'string'},firm:{type:'string'},from:{type:'string'},to:{type:'string'},status:{type:'string',enum:['pending','cancelled','all']},limit:{type:'integer'}}}}},
  {type:'function',function:{name:'o2c_dispatches',description:'Order to Collection: dispatches (truck qty, transporter, truck no., bilty, bill no.) by party, DO no. or date range (YYYY-MM-DD). open_only = dispatches whose last step is not done yet.',parameters:{type:'object',properties:{party:{type:'string'},do_no:{type:'string'},from:{type:'string'},to:{type:'string'},open_only:{type:'boolean'},limit:{type:'integer'}}}}},
  {type:'function',function:{name:'o2c_bills',description:'Order to Collection: bills (invoices) made, from the dispatch records - one entry per bill no. with bill date, DO, party, products, qty, basic value (qty x order rate), firm, sales person, material received date / GRN. Filter by bill date range (YYYY-MM-DD), party, DO no. or exact bill no. Use for "kitne bill bane", "bill 1155", billing value of a day / week / month.',parameters:{type:'object',properties:{party:{type:'string'},do_no:{type:'string'},bill_no:{type:'string'},from:{type:'string'},to:{type:'string'},limit:{type:'integer'}}}}},
@@ -415,6 +436,64 @@ const O2C_TOOLS=[
  {type:'function',function:{name:'o2c_returns',description:'Order to Collection: material returns (qty, reason, credit / debit note, management status) by party, DO no. or date range (YYYY-MM-DD).',parameters:{type:'object',properties:{party:{type:'string'},do_no:{type:'string'},from:{type:'string'},to:{type:'string'},limit:{type:'integer'}}}}},
  {type:'function',function:{name:'o2c_payments',description:'Order to Collection: PI / advance payment records (expected vs received amount, due date, status) and retention payments. Filter by party, PO no., status pending/received.',parameters:{type:'object',properties:{party:{type:'string'},po_no:{type:'string'},status:{type:'string',enum:['pending','received','all']},limit:{type:'integer'}}}}},
  {type:'function',function:{name:'o2c_party',description:'Order to Collection party master: firm, address, GST number, customer category, type of PI and marketing sales person of a party.',parameters:{type:'object',properties:{party:{type:'string'}},required:['party']}}}];
+// ---- Order to Collection: pending work per step (same rules as the O2C app "Process Dashboard" page) ----
+const O2C_STEPS=[['checkPO','Check PO','Order Processing'],['receivedAccounts','Received Accounts','Order Processing'],['checkDelivery','Check for Delivery','Order Processing'],
+ ['arrangeLogistics','Arrange Logistics','Logistics'],['logisticsApproval','Logistics Approval','Logistics'],['dispatchPlanning','Dispatch Planning','Logistics'],['accountsApproval','Accounts Approval','Logistics'],['logistic','Logistic','Logistics'],['loadMaterial','Load Material','Logistics'],
+ ['wetmanEntry','Weighment Entry','Dispatch & Delivery'],['invoice','Invoice','Dispatch & Delivery'],['saleForm3','Sale Form 3','Dispatch & Delivery'],['tc','TC','Dispatch & Delivery'],['fullkitting','Fullkitting','Dispatch & Delivery'],['biltyUpdate','Bilty Update','Dispatch & Delivery'],['materialReceipt','Material Receipt','Dispatch & Delivery'],
+ ['materialReturn','Material Return','Returns & Approvals'],['returnOfMaterial','Return of Material','Returns & Approvals'],['managementApproval','Management Approval','Returns & Approvals'],['debitNote','Credit Note','Returns & Approvals'],
+ ['retention','Retention','Finance'],['makePI','Make PI','Finance'],['receivedPIPayment','Received PI Payment','Finance']];
+function o2cProcess_(a){const F=v=>v!==null&&v!==undefined&&String(v).trim()!=='',firm=o2cTxt_(a.firm),G=(t,c,f)=>o2cGet_(t,c,f||[],null,20000);
+ let orders=G(O2C_T.orders,['id','Timestamp','DO-Delivery Order No.','PARTY PO NO (As Per Po Exact)','Party Names','Product Name','Quantity','Type Of Measurement','Firm Name','Marketing Mangager Name','Planned 1','Actual 1','Planned 2','Actual 2','check_delivery_actual','logistics_status','Retention Payment']);
+ if(firm)orders=orders.filter(o=>aiLc_(o['Firm Name']).indexOf(aiLc_(firm))>=0);
+ const ordIds=new Set(orders.map(o=>o.id)),dos=new Set(orders.map(o=>o['DO-Delivery Order No.']).filter(Boolean)),byId={};orders.forEach(o=>byId[o.id]=o);
+ let disp=G(O2C_T.dispatch,['id','po_id','D-Sr Number','Delivery Order No.','Party Name','Product Name','Planned1','Actual1','Planned2','Actual2','Planned3','Actual3','Planned4','Actual4','TC Required','Fullkitting Actual','Type Of Transporting','Type Of Transporting  ']);
+ let del=G(O2C_T.delivery,['D-Sr Number','Delivery Order No.','Party Name','Bill No.','Type Of Transporting','Actual3'],[['Planned 3','not.is.null']]);
+ let post=G(O2C_T.received,['Order No.','Bill No.','Party Name','Actual']),splits=G('po_logistics_splits',['po_id','status','dispatch_record_id','transporter_name','allocated_qty']);
+ let ret=G(O2C_T.returns,['Time Stamp','Return No.','D.O Number','Party Name','Product Name','Planned','Actual','Actual5','Reason Of Material Return','Return Dispatched At','Debit Note Issued At']);
+ const retn=G(O2C_T.retention,['po_number','status']);let pi=G(O2C_T.pi,['po_number','status','firm_name','party_name']);const sf3=G(O2C_T.sale,['dispatch_id','Status']);
+ if(firm){disp=disp.filter(d=>ordIds.has(d.po_id));del=del.filter(d=>dos.has(d['Delivery Order No.']));post=post.filter(p=>dos.has(p['Order No.']));splits=splits.filter(s=>ordIds.has(s.po_id));ret=ret.filter(r=>dos.has(r['D.O Number']));pi=pi.filter(p=>aiLc_(p.firm_name).indexOf(aiLc_(firm))>=0);}
+ const day=x=>x?String(x).slice(0,10):'';
+ const oRow=o=>({DO:o['DO-Delivery Order No.'],Party:o['Party Names'],Product:o['Product Name'],Qty:o2cNum_(o.Quantity)+' '+o2cUnit_(o['Type Of Measurement']),Firm:o['Firm Name'],'Sales Person':o['Marketing Mangager Name'],'Order Date':day(o.Timestamp)});
+ const dRow=d=>({'D-Sr':d['D-Sr Number'],DO:d['Delivery Order No.'],Party:d['Party Name'],Product:d['Product Name']});
+ const S={};
+ S.checkPO=orders.filter(o=>F(o['Planned 1'])&&!F(o['Actual 1'])).map(oRow);
+ S.receivedAccounts=orders.filter(o=>F(o['Planned 2'])&&!F(o['Actual 2'])).map(oRow);
+ S.checkDelivery=orders.filter(o=>F(o['Actual 2'])&&!F(o.check_delivery_actual)).map(oRow);
+ S.arrangeLogistics=orders.filter(o=>F(o['Actual 2'])&&F(o.check_delivery_actual)&&(!o.logistics_status||o.logistics_status==='Pending Arrangement')).map(oRow);
+ S.logisticsApproval=orders.filter(o=>o.logistics_status==='Pending Approval').map(oRow);
+ const sRow=s=>Object.assign(byId[s.po_id]?oRow(byId[s.po_id]):{po_id:s.po_id},{Transporter:s.transporter_name||'','Allocated Qty':s.allocated_qty});
+ S.dispatchPlanning=splits.filter(s=>s.status==='Checked'&&!s.dispatch_record_id).map(sRow);
+ S.accountsApproval=splits.filter(s=>s.status==='Dispatched').map(sRow);
+ S.logistic=disp.filter(d=>F(d.Planned1)&&!F(d.Actual1)).map(dRow);
+ S.loadMaterial=disp.filter(d=>F(d.Planned2)&&!F(d.Actual2)).map(dRow);
+ S.wetmanEntry=disp.filter(d=>F(d.Planned3)&&!F(d.Actual3)).map(dRow);
+ S.invoice=disp.filter(d=>F(d.Planned4)&&!F(d.Actual4)).map(dRow);
+ const key=(s,d)=>s+'|'+String(d||'').trim(),delKeys=new Set(del.filter(d=>d['D-Sr Number']).map(d=>key(d['D-Sr Number'],d['Delivery Order No.']))),delBy={};del.forEach(d=>{if(d['D-Sr Number'])delBy[key(d['D-Sr Number'],d['Delivery Order No.'])]=d;});
+ const sfBy={};sf3.forEach(s=>sfBy[s.dispatch_id]=s.Status);const invoiced=new Set(disp.filter(d=>F(d.Actual4)).map(d=>d.id)),dispById={};disp.forEach(d=>dispById[d.id]=d);
+ S.saleForm3=sf3.filter(s=>s.Status==='Pending'&&invoiced.has(s.dispatch_id)).map(s=>dRow(dispById[s.dispatch_id]));
+ const sfOk=d=>!(d.id in sfBy)||sfBy[d.id]==='Approved';
+ S.tc=disp.filter(d=>F(d.Actual4)&&d['TC Required']==='Yes'&&sfOk(d)&&d['D-Sr Number']&&!delKeys.has(key(d['D-Sr Number'],d['Delivery Order No.']))).map(dRow);
+ S.fullkitting=disp.filter(d=>{if(F(d['Fullkitting Actual'])||!F(d.Actual4))return false;const t=aiLc_(d['Type Of Transporting  ']||d['Type Of Transporting']),r=d['D-Sr Number']?delBy[key(d['D-Sr Number'],d['Delivery Order No.'])]:null;return t==='ex-factory'||t==='ex factory'?!!r:!!(r&&r.Actual3);}).map(dRow);
+ const firmOf={};orders.forEach(o=>{if(o['DO-Delivery Order No.'])firmOf[o['DO-Delivery Order No.']]=o['Firm Name'];});
+ const pend=del.filter(d=>{const t=aiLc_(d['Type Of Transporting']);if(t==='ex-factory'||t==='ex factory')return false;const f=firmOf[d['Delivery Order No.']]||'',p=aiLc_(d['Party Name']);
+  const r=post.find(x=>d['Bill No.']?(x['Bill No.']===d['Bill No.']&&(firmOf[x['Order No.']]||'')===f&&aiLc_(x['Party Name'])===p):x['Order No.']===d['Delivery Order No.']);return !F(r&&r.Actual);});
+ const bRow=d=>({'D-Sr':d['D-Sr Number'],DO:d['Delivery Order No.'],Party:d['Party Name'],'Bill No.':d['Bill No.']||''});
+ S.biltyUpdate=pend.filter(d=>!F(d.Actual3)).map(bRow);S.materialReceipt=pend.filter(d=>F(d.Actual3)).map(bRow);
+ const rRow=r=>({'Return No.':r['Return No.'],DO:r['D.O Number'],Party:r['Party Name'],Product:r['Product Name'],Reason:r['Reason Of Material Return'],Date:day(r['Time Stamp'])});
+ S.materialReturn=ret.filter(r=>F(r.Planned)&&!F(r.Actual)).map(rRow);
+ S.returnOfMaterial=ret.filter(r=>F(r.Actual5)&&r['Reason Of Material Return']==='Material Return'&&!F(r['Return Dispatched At'])).map(rRow);
+ S.managementApproval=ret.filter(r=>F(r['Time Stamp'])&&!F(r.Actual5)).map(rRow);
+ S.debitNote=ret.filter(r=>F(r.Actual5)&&r['Reason Of Material Return']!=='Material Return'&&!F(r['Debit Note Issued At'])).map(rRow);
+ const retSt={};retn.forEach(r=>retSt[r.po_number]=r.status);const seen={};S.retention=[];
+ orders.forEach(o=>{const po=o['PARTY PO NO (As Per Po Exact)'];if(o['Retention Payment']!=='Yes'||!po||seen[po])return;seen[po]=1;if((retSt[po]||'Pending')!=='Paid')S.retention.push({PO:po,DO:o['DO-Delivery Order No.'],Party:o['Party Names'],Firm:o['Firm Name']});});
+ const piPo=new Set(pi.map(r=>r.po_number)),mk={};orders.forEach(o=>{const po=o['PARTY PO NO (As Per Po Exact)'];if(F(o['Actual 2'])&&po&&!piPo.has(po)&&!mk[po])mk[po]={PO:po,DO:o['DO-Delivery Order No.'],Party:o['Party Names'],Firm:o['Firm Name']};});S.makePI=Object.values(mk);
+ const rp={};pi.filter(r=>r.status==='Pending').forEach(r=>{if(!rp[r.po_number])rp[r.po_number]={PO:r.po_number,Party:r.party_name||'',Firm:r.firm_name||''};});S.receivedPIPayment=Object.values(rp);
+ const steps=O2C_STEPS.map(s=>({group:s[2],step:s[1],pending:S[s[0]].length}));
+ const out={firm:firm||'all firms',total_orders_lines:orders.length,steps,total_pending:steps.reduce((t,s)=>t+s.pending,0),
+  note:'Same counts as the "Process Dashboard" page of the Order to Collection app. Order steps count product lines; dispatch / delivery steps count dispatch rows; Make PI / Retention / Received PI Payment count PO numbers.'};
+ if(a.step){const q=aiLc_(a.step).replace(/[^a-z0-9]/g,''),m=O2C_STEPS.find(s=>aiLc_(s[1]).replace(/[^a-z0-9]/g,'')===q||aiLc_(s[0])===q)||O2C_STEPS.find(s=>aiLc_(s[1]).replace(/[^a-z0-9]/g,'').indexOf(q)>=0);
+  if(!m)out.step_error='Unknown step "'+a.step+'". Steps: '+O2C_STEPS.map(s=>s[1]).join(', ');else{const lim=Math.max(1,Math.min(100,Number(a.limit)||100));out.step_items={step:m[1],count:S[m[0]].length,items:S[m[0]].slice(0,lim)};}}
+ return out;}
 /** Run from the editor: checks the Order to Collection connection (reads 1 order). */
 function testO2C(){const c=o2cCfg_();if(!c.url||!c.key){const m='Not connected. Add NEXT_PUBLIC_SUPABASE_PROJECT_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Script Properties. Found: '+aiPropNames_();console.log(m);return m;}
  const r=o2cGet_(O2C_T.orders,['DO-Delivery Order No.','Party Names','Timestamp'],[],'Timestamp',1);const m='Order to Collection connected. Latest order: '+JSON.stringify(r[0]||null);console.log(m);return m;}
@@ -426,7 +505,7 @@ function aiAsk(p){const key=aiProp_('OPENAI_API_KEY');if(!key)throw Error('AI As
  const hist=Array.isArray(p.history)?p.history.slice(-10).filter(m=>m&&(m.role==='user'||m.role==='assistant')&&typeof m.content==='string').map(m=>({role:m.role,content:m.content.slice(0,4000)})):[];
  const messages=[{role:'system',content:aiSystem_()}].concat(hist,[{role:'user',content:q}]);
  for(let round=0;round<6;round++){const res=aiCall_(key,model,messages);const msg=res.choices&&res.choices[0]&&res.choices[0].message;if(!msg)throw Error('AI returned no answer');
-  if(msg.tool_calls&&msg.tool_calls.length){messages.push(msg);msg.tool_calls.forEach(tc=>{let out;try{out=aiRunTool_(tc.function.name,JSON.parse(tc.function.arguments||'{}'));}catch(e){out={error:e.message};}let txt=JSON.stringify(out);if(txt.length>15000)txt=txt.slice(0,15000)+'...(truncated)';messages.push({role:'tool',tool_call_id:tc.id,content:txt});});continue;}
+  if(msg.tool_calls&&msg.tool_calls.length){messages.push(msg);msg.tool_calls.forEach(tc=>{let out;try{out=aiRunTool_(tc.function.name,JSON.parse(tc.function.arguments||'{}'));}catch(e){out={error:e.message};}let txt=JSON.stringify(out);if(txt.length>40000)txt=txt.slice(0,40000)+'...(truncated)';messages.push({role:'tool',tool_call_id:tc.id,content:txt});});continue;}
   return {answer:String(msg.content||'').trim(),model:model};}
  return {answer:'Sorry, I could not finish this one. Please ask in a simpler way.',model:model};}
 
@@ -456,6 +535,7 @@ const WA_SETTINGS=[
  ['WA_VERIFY_TOKEN','','Any secret word you choose; type the same word in Meta > Webhook > Verify token'],
  ['WA_LANG','en','Template language code (en, en_US, hi ...)'],
  ['WA_TEST_TO','','Your own number for testWhatsApp, e.g. 918349716842'],
+ ['WA_THANKS_TEMPLATE','','Approved template for the customer thank-you after a visit ({{1}} customer name, {{2}} sales person). Blank = no thank-you'],
  ['NEW_VISIT_MESSAGE','Yes','Yes / No - message the sales person when a new visit is created'],
  ['DAILY_REMINDERS','Yes','Yes / No - daily reminders for visits due today / overdue'],
  ['REMINDER_HOUR','9','Hour 0-23 (IST) for daily reminders. After changing it, run installVisitReminders once']];
@@ -501,9 +581,9 @@ function waPost_(payload){const c=waCfg_();if(!c.token||!c.phone)throw Error('Wh
  let body={};try{body=JSON.parse(r.getContentText()||'{}');}catch(e){}if(r.getResponseCode()!==200)throw Error('WhatsApp error ('+r.getResponseCode()+'): '+((body.error&&(body.error.error_user_msg||body.error.message))||'unknown'));
  return (body.messages&&body.messages[0]&&body.messages[0].id)||'';}
 // buttons = payloads for the quick-reply buttons (index 0, 1, ...), sent back to the webhook when pressed
-function waTemplate_(to,params,buttons){const c=waCfg_();const comps=[{type:'body',parameters:params.map(t=>({type:'text',text:String(t||'-').replace(/[\n\t]+/g,' ').replace(/ {4,}/g,'   ').slice(0,900)||'-'}))}];
+function waTemplate_(to,params,buttons,name){const c=waCfg_();const comps=[{type:'body',parameters:params.map(t=>({type:'text',text:String(t||'-').replace(/[\n\t]+/g,' ').replace(/ {4,}/g,'   ').slice(0,900)||'-'}))}];
  if(buttons&&waOn_('WA_BUTTONS'))buttons.forEach((pl,i)=>comps.push({type:'button',sub_type:'quick_reply',index:String(i),parameters:[{type:'payload',payload:String(pl).slice(0,250)}]}));
- return waPost_({messaging_product:'whatsapp',to:to,type:'template',template:{name:c.template,language:{code:c.lang},components:comps}});}
+ return waPost_({messaging_product:'whatsapp',to:to,type:'template',template:{name:name||c.template,language:{code:c.lang},components:comps}});}
 function waText_(to,body){return waPost_({messaging_product:'whatsapp',to:to,type:'text',text:{body:String(body).slice(0,4000)}});}
 const waLongDate_=d=>Utilities.formatDate(d,CFG.tz,'dd MMMM yyyy');
 // KYC contact of a party: "Name (Designation) 98xxxx"
@@ -566,9 +646,65 @@ function waLocMsg_(to,text){return waPost_({messaging_product:'whatsapp',to:to,t
 function vfCode_(visitNo){return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature('vf|'+String(visitNo).trim().toUpperCase(),sessionKey_())).replace(/[^A-Za-z0-9]/g,'').slice(0,8);}
 function vfLink_(visitNo){const base=PropertiesService.getScriptProperties().getProperty('VISIT_FORM_PREFILL');if(!base)throw Error('Visit form not set up - run setupVisitForm');return base.replace('__VISIT__',encodeURIComponent(visitNo)).replace('__CODE__',vfCode_(visitNo));}
 // WhatsApp media id -> file in the Drive upload folder -> link
-function waSaveMedia_(id,name){const c=waCfg_(),h={Authorization:'Bearer '+c.token};const meta=JSON.parse(UrlFetchApp.fetch('https://graph.facebook.com/v21.0/'+encodeURIComponent(id),{headers:h,muteHttpExceptions:true}).getContentText()||'{}');if(!meta.url)throw Error('Photo could not be downloaded from WhatsApp');
+function waSaveMedia_(id,name){return waMedia_(id,name).url;}
+function waMedia_(id,name){const c=waCfg_(),h={Authorization:'Bearer '+c.token};const meta=JSON.parse(UrlFetchApp.fetch('https://graph.facebook.com/v21.0/'+encodeURIComponent(id),{headers:h,muteHttpExceptions:true}).getContentText()||'{}');if(!meta.url)throw Error('Photo could not be downloaded from WhatsApp');
  const blob=UrlFetchApp.fetch(meta.url,{headers:h}).getBlob();const ext=String(meta.mime_type||'image/jpeg').split('/')[1]||'jpg';blob.setName(name+'.'+ext.replace(/[^a-z0-9]/gi,''));
- const f=DriveApp.getFolderById(CFG.driveFolderId).createFile(blob);try{f.setSharing(DriveApp.Access.ANYONE_WITH_LINK,DriveApp.Permission.VIEW);}catch(e){}return f.getUrl();}
+ const f=DriveApp.getFolderById(CFG.driveFolderId).createFile(blob);try{f.setSharing(DriveApp.Access.ANYONE_WITH_LINK,DriveApp.Permission.VIEW);}catch(e){}return {url:f.getUrl(),blob:blob};}
+// ---- Step 3 option B: photos of the filled paper "Plant Visit Report" (max 2 pages) -> AI reads them -> visit completes by itself ----
+// Page 2 received = report complete (or "OK" after 1 page). Next Visit Date on the report = date of the next visit. Customer gets a thank-you template.
+const VR_KEYS=['met','desig','date','vendor','factory','req','remarks','next','potential','mobile'],VR_MAX_PAGES=2;
+const VR_PROMPT='You read a photo of one page of a filled (often handwritten) customer "Plant Visit Report" of a refractory company. Copy ONLY what is actually written or ticked; never invent or guess. '
+ +'Reply as JSON with these keys (value "" when nothing is written): '
+ +'is_report (true if the photo is a page of such a report, else false), '
+ +'met (contact person / person met), desig (his designation, only if written), date (Date of Visit, DD/MM/YYYY), '
+ +'vendor (present refractory supplier, product/grade, last application date, quantity applied), '
+ +'factory (plant name, location, no. of kilns, kiln size/capacity, feed material, coal source, refractory condition / failure / hot spots / application issues), '
+ +'req (customer\'s main requirement / concern, and our recommended solution), '
+ +'remarks (only the follow-up actions that have a target date or status written, and the sales person\'s remarks), '
+ +'next (Next Visit Date, DD/MM/YYYY), potential (HIGH / MEDIUM / LOW - only the one that is ticked), mobile (customer mobile no.). '
+ +'Inside a value write short "Label: value" parts joined with "; ". NEVER write a label whose value is empty (no "Status: ;"). For an unticked choice list (Ore / Pellet / Mix) keep only the ticked / circled one, or skip it.';
+function vrRead_(blob){const key=aiProp_('OPENAI_API_KEY');if(!key)throw Error('AI key missing');
+ const r=UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions',{method:'post',contentType:'application/json',headers:{Authorization:'Bearer '+key},muteHttpExceptions:true,
+  payload:JSON.stringify({model:aiProp_('OPENAI_VISION_MODEL')||'gpt-4o',temperature:0,response_format:{type:'json_object'},messages:[{role:'system',content:VR_PROMPT},{role:'user',content:[{type:'text',text:'Read this report page.'},{type:'image_url',image_url:{url:'data:'+(blob.getContentType()||'image/jpeg')+';base64,'+Utilities.base64Encode(blob.getBytes()),detail:'high'}}]}]})});
+ if(r.getResponseCode()!==200)throw Error('AI HTTP '+r.getResponseCode()+': '+r.getContentText().slice(0,200));
+ const j=JSON.parse(JSON.parse(r.getContentText()).choices[0].message.content||'{}'),out={};
+ VR_KEYS.forEach(k=>{const v=String(j[k]==null?'':j[k]).replace(/\s+/g,' ').replace(/[^;:]+:\s*(?=;|$)/g,'').replace(/(;\s*)+/g,'; ').replace(/^[;\s]+|[;\s]+$/g,'').trim();if(v&&!/^(n\/?a|null|none|-+)$/i.test(v))out[k]=v.slice(0,700);});
+ return {ok:j.is_report!==false&&Object.keys(out).length>0,f:out};}
+// pages are merged: a field read on both pages keeps both parts (single-value fields keep the first)
+function vrMerge_(a,b){const o=Object.assign({},a||{}),one=['date','next','potential','mobile','met','desig'];Object.keys(b).forEach(k=>{if(!o[k])o[k]=b[k];else if(one.indexOf(k)<0&&o[k].indexOf(b[k])<0)o[k]=(o[k]+' | '+b[k]).slice(0,1400);});return o;}
+const vrCut_=(s,n)=>{s=String(s||'');return s.length>n?s.slice(0,n-1)+'…':s;};
+// next visit date from the report: only a real date from today on
+function vrNext_(t){const d=parseDayFirst_(null,t);if(!d)return null;const today=new Date(Utilities.formatDate(new Date(),CFG.tz,'yyyy-MM-dd')+'T00:00:00+05:30');return d>=today?new Date(Utilities.formatDate(d,CFG.tz,'yyyy-MM-dd')+'T10:00:00+05:30'):null;}
+let VR_NEXT_=null; // set while saving a report so scheduleVisit_ uses the report's Next Visit Date instead of the KYC frequency
+function vrSave_(x,rep){const f=rep.f||{},col={met:VF_.met,desig:VF_.desig,req:VF_.req,factory:VF_.factory,vendor:VF_.vendor},fields={};
+ Object.keys(col).forEach(k=>{if(f[k])fields[col[k]]=f[k];});
+ const rem=[f.potential?'Sales Potential: '+f.potential:'',f.next?'Next Visit: '+f.next:'',f.mobile?'Mobile: '+f.mobile:'',f.remarks||'','Visit report photo: '+(rep.pics||[]).join(', ')].filter(Boolean);
+ fields[VF_.remarks]=rem.join(' | ');
+ fields[VF_.date]=/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(f.date||'')?f.date:Utilities.formatDate(new Date(),CFG.tz,'dd/MM/yyyy');
+ const next=vrNext_(f.next);VR_NEXT_=next;let sv=null;
+ try{const p={sheet:VISIT_.sheet,stage:1,row:x.row,revision:direct_hash_(x.v),fields};const res=direct_save_(p);visitAfterSave_(p,res);
+  if(next){ // party without KYC / frequency: still plan the next visit from the report date
+   const kv=[];kv[KYC_.party-1]=x.party;kv[KYC_.person-1]=x.person;sv=scheduleVisit_(kv,[]);SpreadsheetApp.flush();if(sv&&sv.created)waNewVisit_(sv.row);}
+ }finally{VR_NEXT_=null;}
+ return {next:next,nextId:sv&&sv.row?String(direct_sheet_(VISIT_.sheet).getRange(sv.row,VISIT_.id).getDisplayValue()):''};}
+// thank-you WhatsApp to the customer (approved template in WA_THANKS_TEMPLATE: {{1}} customer name, {{2}} sales person). Never blocks saving.
+function waThanks_(x,name,mobile){const tpl=String(waGet_('WA_THANKS_TEMPLATE')||'').trim();if(!tpl||!waReady_())return '';
+ let to=waNum_(mobile);if(!to){const r=aiRows_(KYC_.sheet).find(k=>sameParty_(k.values[KYC_.party-1],x.party));if(r){to=waNum_(r.values[4]);if(!name)name=String(r.values[3]||'').trim();}}
+ if(!to){waLog_([new Date(),x.v[VISIT_.id-1],x.party,x.person,'','Thanks','Skipped','No customer mobile (report / KYC Contact Details)','system']);return '';}
+ try{const id=waTemplate_(to,[name||'Sir/Madam',x.person||'Team Pasmin'],null,tpl);waLog_([new Date(),x.v[VISIT_.id-1],x.party,x.person,to,'Thanks','Sent',id,'system']);return to;}
+ catch(e){waLog_([new Date(),x.v[VISIT_.id-1],x.party,x.person,to,'Thanks','Failed',e.message,'system']);return '';}}
+// report complete -> save + next visit + thank-you + one short message to the sales person
+function vrFinish_(x,sess,say,log){const rep=sess.rep,f=rep.f||{},res=vrSave_(x,rep);
+ const thanked=waThanks_(x,f.met,f.mobile);log(sess.visit,x.party,x.person,'Visit saved (Report photo)',rep.pics.join(', '));
+ const nextTxt=res.next?Utilities.formatDate(res.next,CFG.tz,'dd/MM/yyyy')+(res.nextId?' ('+res.nextId+' ban gaya, us din reminder aayega)':''):'';
+ say(['🎉 *Visit complete* - '+x.party+' ('+sess.visit+')',
+  f.met?'👤 '+vrCut_(f.met,40)+(f.date?' · 📅 '+f.date:''):(f.date?'📅 '+f.date:''),
+  f.vendor?'🏭 '+vrCut_(f.vendor,70):'',
+  f.req?'🎯 '+vrCut_(f.req,70):'',
+  f.potential?'📈 Potential: '+f.potential:'',
+  nextTxt?'📆 Next visit: '+nextTxt:'',
+  thanked?'🙏 Customer ko thank-you bhej diya':'',
+  'Thank you '+x.person+' Ji!'].filter(Boolean).join('\n'));}
 function waWebhook_(p){(p.entry||[]).forEach(en=>(en.changes||[]).forEach(ch=>{const v=ch.value||{};(v.messages||[]).forEach(m=>{try{waIncoming_(m);}catch(e){console.log('WhatsApp reply failed: '+e.message);}});}));}
 function waIncoming_(m){const cache=CacheService.getScriptCache();if(m.id){if(cache.get('wa:'+m.id))return;cache.put('wa:'+m.id,'1',21600);} // Meta may resend the same event
  const from=waNum_(m.from),log=(visit,party,person,status,details)=>waLog_([new Date(),visit||'',party||'',person||'',from,'Reply',status,details||'','whatsapp']),say=t=>{try{waText_(from,t);}catch(e){console.log('WhatsApp text failed: '+e.message);}};
@@ -576,7 +712,9 @@ function waIncoming_(m){const cache=CacheService.getScriptCache();if(m.id){if(ca
  if(m.type==='button'&&m.button){payload=m.button.payload||'';title=m.button.text||'';}
  else if(m.type==='interactive'&&m.interactive&&m.interactive.button_reply){payload=m.interactive.button_reply.id||'';title=m.interactive.button_reply.title||'';}
  const act=String(payload).match(/^(DONE|RESCH)\|(.{1,40})$/);
- const lock=LockService.getScriptLock();lock.waitLock(30000);
+ let pre=null;const img=m.type==='image'?m.image:(m.type==='document'&&m.document&&/^image\//.test(m.document.mime_type||'')?m.document:null);
+ if(img&&!act){const s0=waSess_(from);if(s0&&s0.step==='form'){try{const md=waMedia_(img.id,'VisitReport-'+s0.visit+'-'+Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd-HHmmss')+'-'+String(img.id).slice(-6));pre={url:md.url};try{pre.rd=vrRead_(md.blob);}catch(e){pre.err=e.message;}}catch(e){pre={err:e.message};}}} // AI read outside the lock
+ const lock=LockService.getScriptLock();lock.waitLock(60000);
  try{
   if(act){const visitNo=act[2].trim(),x=waVisitRow_(visitNo);
    if(!x){log(visitNo,'','','Ignored','Visit not found');return;}
@@ -607,8 +745,19 @@ function waIncoming_(m){const cache=CacheService.getScriptCache();if(m.id){if(ca
    if(!media){say('📷 Please Gate Pass ki photo bhejiye (image). Text nahi chalega.');return;}
    const url=waSaveMedia_(media.id,'GatePass-'+sess.visit+'-'+Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd-HHmmss'));
    x.s.getRange(x.row,VF_.photo).setValue(url);SpreadsheetApp.flush();waSess_(from,{visit:sess.visit,step:'form'});log(sess.visit,x.party,x.person,'Photo received',url);
-   say('✅ Photo save ho gayi.\n\nStep 3/3 📝 Ab baaki details (Person Met, Designation, Requirements, Factory Condition, Vendor, Visit Date, Remarks) is form mein bharein:\n'+vfLink_(sess.visit)+'\n\nForm submit karte hi visit complete ho jaayega.');return;}
-  if(sess.step==='form'){say('📝 Bas form bharna baaki hai:\n'+vfLink_(sess.visit));return;}
+   say('✅ Gate Pass photo save ho gayi.\n\nStep 3/3 📝 Ab *Plant Visit Report* ke *dono page ki photo* bhejiye (ek saath bhej sakte hain). Page 2 milte hi visit complete ho jaayega.\n\nReport nahi hai? Ye form bhariye:\n'+vfLink_(sess.visit));return;}
+  if(sess.step==='form'){
+   if(pre){const pics=(sess.rep&&sess.rep.pics)||[];
+    if(pics.length>=VR_MAX_PAGES){say('ℹ️ Report ke '+VR_MAX_PAGES+' page pehle hi mil chuke hain.');return;}
+    if(pre.err){log(sess.visit,x.party,x.person,'Report read failed',pre.err);say('⚠️ Ye photo padh nahi paaye. Saaf / seedhi photo dobara bhejiye (ya form: '+vfLink_(sess.visit)+')');return;}
+    if(!pre.rd.ok){say('⚠️ Is photo mein Visit Report nahi mili. Bhari hui report ki saaf photo bhejiye.');return;}
+    const rep={f:vrMerge_(sess.rep&&sess.rep.f,pre.rd.f),pics:pics.concat([pre.url])},cur={visit:sess.visit,step:'form',rep:rep};log(sess.visit,x.party,x.person,'Report photo read (page '+rep.pics.length+')',pre.url);
+    if(rep.pics.length>=VR_MAX_PAGES){waSess_(from,null);vrFinish_(x,cur,say,log);return;}
+    waSess_(from,cur);const got=Object.keys(pre.rd.f).length;
+    say('✅ Page 1 mil gaya ('+got+' details).\n📷 Ab page 2 ki photo bhejiye. Sirf 1 page hai to *OK* likhiye.');return;}
+   if(sess.rep&&/^(ok|okay|haan|han|yes|save|sahi|done)\b/i.test(text)){waSess_(from,null);vrFinish_(x,sess,say,log);return;}
+   if(sess.rep&&/^reset$/i.test(text)){waSess_(from,{visit:sess.visit,step:'form'});say('🔁 Report dobara bhejiye (dono page ki photo).');return;}
+   say(sess.rep?'📷 Page 2 ki photo bhejiye, ya sirf 1 page hai to *OK* likhiye.':'📝 Report ke dono page ki photo bhejiye, ya form bhariye:\n'+vfLink_(sess.visit));return;}
  }finally{lock.releaseLock();}}
 
 // ---- Google Form for the visit details ----------------------------------------------------------
@@ -647,6 +796,7 @@ function onVisitFormSubmit(e){const ans={};e.response.getItemResponses().forEach
   const res=direct_save_(p);visitAfterSave_(p,res);
   const miss=[!x.v[VF_.loc-1]?'location':'',!x.v[VF_.photo-1]?'gate pass photo':''].filter(Boolean);
   logf('Visit saved (Form)',miss.length?'Missing: '+miss.join(', '):'Location + photo + form',x);
+  waThanks_(x,'',''); // customer thank-you (KYC contact number)
   let to='';try{to=waBook_()[aiLc_(x.person)]||'';}catch(e){}
   if(to){waSess_(to,null);try{waText_(to,'🎉 '+x.party+' ('+visitNo+') ka visit report save ho gaya. Thank you '+x.person+' Ji!');}catch(e){}}
  }catch(err){logf('Failed',err.message,x);}finally{lock.releaseLock();}}
@@ -658,3 +808,39 @@ function syncCrrStatus(){const c=DIRECT_SCHEMA['Crr'],s=direct_sheet_('Crr'),las
  const r=s.getRange(c.header+1,1,last-c.header,c.width),v=r.getDisplayValues(),f=s.getRange(c.header+1,14,last-c.header,1).getFormulas();let n=0;const count={};
  const lock=LockService.getScriptLock();lock.waitLock(30000);try{v.forEach((row,i)=>{if(!row[c.id-1]||f[i][0])return;const st=crrStatusOf_(row);count[st]=(count[st]||0)+1;if(row[13]!==st){s.getRange(c.header+1+i,14).setValue(st);n++;}});SpreadsheetApp.flush();}finally{lock.releaseLock();}
  const m='CRR Status updated in '+n+' rows. Now: '+Object.keys(count).map(k=>k+' '+count[k]).join(', ');console.log(m);return m;}
+
+// ==== Checklist & Delegation (READ ONLY) - data of the "Sales Check List" system (sales-check-list-delegation.vercel.app) ====
+// Source spreadsheet "Sales Check List Passary": tabs "Check List" (recurring checklist) and "Delegation" (one-time tasks).
+// That system holds only sales persons tasks, so every task is shown. Users need the "Checklist & Delegation" module.
+const CK_={id:'1plRxvc5lPXsSVGEMww52LLH0g4pdtaVgRjatezjVNn8',module:'Checklist & Delegation',tabs:{checklist:'Check List',delegation:'Delegation'}};
+// all rows (row 1 = headers) of one tab: direct access if this script's account can open the sheet, else the public CSV export; cached 5 min
+function ckRows_(tab){const cache=CacheService.getScriptCache(),key='ck:'+tab,hit=cache.get(key);if(hit)return JSON.parse(hit);let v=null;
+ try{const s=SpreadsheetApp.openById(CK_.id).getSheetByName(tab);if(s)v=s.getDataRange().getDisplayValues();}catch(e){}
+ if(!v){const r=UrlFetchApp.fetch('https://docs.google.com/spreadsheets/d/'+CK_.id+'/gviz/tq?tqx=out:csv&sheet='+encodeURIComponent(tab),{muteHttpExceptions:true});if(r.getResponseCode()!==200)throw Error('Checklist sheet "'+tab+'" could not be read ('+r.getResponseCode()+')');v=Utilities.parseCsv(r.getContentText());}
+ const txt=JSON.stringify(v);if(txt.length<95000)try{cache.put(key,txt,300);}catch(e){}return v;}
+// dd/MM/yyyy (or yyyy-MM-dd) -> 'yyyy-MM-dd' text for sorting / comparing
+function ckDay_(x){const s=String(x||'').trim();let m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);if(m)return m[3]+'-'+('0'+m[2]).slice(-2)+'-'+('0'+m[1]).slice(-2);m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[1]+'-'+m[2]+'-'+m[3]:'';}
+function ckSalesNames_(){const set={};try{const s=ss_().getSheetByName(CFG.masterSheet);const v=s.getDataRange().getDisplayValues(),h=(v[0]||[]).map(x=>normH_(x));const c=h.findIndex(x=>/salesperson|saleperson/.test(x)&&x.indexOf('whatsapp')<0&&x.indexOf('number')<0);if(c>=0)for(let r=1;r<v.length;r++){const n=aiLc_(v[r][c]);if(n)set[n]=String(v[r][c]).trim();}}catch(e){}return set;}
+// both tabs -> one task list: {type,id,firm,givenBy,person,task,date,freq,actual,status,remarks,state}
+function ckTasks_(){const today=Utilities.formatDate(new Date(),CFG.tz,'yyyy-MM-dd'),sales={},onlySales=false,out=[]; // the Sales Check List system holds only sales persons, so no name filter
+ const read=(type,tab)=>{const v=ckRows_(tab);if(!v.length)return;const h=v[0].map(x=>normH_(x)),C=function(){for(let a=0;a<arguments.length;a++){const i=h.indexOf(arguments[a]);if(i>=0)return i;}return -1;};
+  const iId=C('taskid'),iFirm=C('firm'),iBy=C('givenby'),iName=C('name'),iTask=C('taskdescription'),iStart=C('taskstartdate'),iPlan=C('planneddate'),iFreq=C('freq'),iAct=C('actual'),iStat=C('status'),iRem=C('remarks','reasons');
+  const g=(r,i)=>i>=0?String(r[i]==null?'':r[i]).trim():'';
+  for(let k=1;k<v.length;k++){const r=v[k],person=g(r,iName);if(!person||!g(r,iTask))continue;if(onlySales&&!sales[person.toLowerCase()])continue;
+   const date=ckDay_(type==='Delegation'&&g(r,iPlan)?g(r,iPlan):g(r,iStart)),actual=g(r,iAct),status=g(r,iStat),done=Boolean(actual)||/^(done|completed|yes)$/i.test(status);
+   out.push({type,id:g(r,iId),firm:g(r,iFirm),givenBy:g(r,iBy),person:onlySales?sales[person.toLowerCase()]:person,task:g(r,iTask).slice(0,400),date,freq:g(r,iFreq),actual,status,remarks:g(r,iRem).slice(0,200),
+    state:done?'done':!date?'pending':date<today?'overdue':date===today?'today':'upcoming'});}};
+ read('Checklist',CK_.tabs.checklist);read('Delegation',CK_.tabs.delegation);return {today,tasks:out,salesFilter:onlySales};}
+/** App page: checklist + delegation tasks of sales persons (pending, overdue, upcoming, done). */
+function checklistData(){if(!canSheet_(CK_.module))throw Error('You do not have access to Checklist & Delegation');const d=ckTasks_();
+ // keep the payload small: done tasks of the last 60 days, upcoming tasks of the next 60 days
+ const lo=Utilities.formatDate(new Date(Date.now()-60*86400000),CFG.tz,'yyyy-MM-dd'),hi=Utilities.formatDate(new Date(Date.now()+60*86400000),CFG.tz,'yyyy-MM-dd');
+ d.tasks=d.tasks.filter(t=>t.state==='done'?(ckDay_(t.actual)||t.date)>=lo:t.state==='upcoming'?t.date<=hi:true);return d;}
+function ckTool_(a){if(!canSheet_(CK_.module))return {error:'no access to Checklist & Delegation'};const d=ckTasks_(),q=aiLc_(a.person),st=aiLc_(a.status||'pending');
+ let t=d.tasks.filter(x=>(!q||aiLc_(x.person).indexOf(q)>=0)&&(!a.type||aiLc_(x.type)===aiLc_(a.type)));
+ if(a.from)t=t.filter(x=>x.date>=a.from);if(a.to)t=t.filter(x=>x.date<=a.to);
+ const counts={};t.forEach(x=>{const c=counts[x.person]||(counts[x.person]={overdue:0,today:0,upcoming:0,done:0,pending:0});c[x.state]=(c[x.state]||0)+1;});
+ if(st==='pending')t=t.filter(x=>['overdue','today','pending'].includes(x.state));else if(st!=='all')t=t.filter(x=>x.state===st);
+ t.sort((x,y)=>(x.date||'9999').localeCompare(y.date||'9999'));const lim=Math.max(1,Math.min(150,Number(a.limit)||80));
+ return {today:d.today,matched:t.length,counts_by_person:counts,tasks:t.slice(0,lim).map(x=>({type:x.type,id:x.id,person:x.person,task:x.task.slice(0,160),date:x.date,freq:x.freq,state:x.state,given_by:x.givenBy,remarks:x.remarks}))};}
+const CK_TOOL={type:'function',function:{name:'checklist_tasks',description:'Checklist & Delegation system (tasks given to sales persons): pending / overdue / today / upcoming / done tasks, filter by sales person, type (Checklist or Delegation) and date range (YYYY-MM-DD). status "pending" = overdue + due today. Returns counts per person and the task rows.',parameters:{type:'object',properties:{person:{type:'string'},type:{type:'string',enum:['Checklist','Delegation']},status:{type:'string',enum:['pending','overdue','today','upcoming','done','all']},from:{type:'string'},to:{type:'string'},limit:{type:'integer'}}}}};
