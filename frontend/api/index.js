@@ -1,6 +1,6 @@
 // Vercel serverless function: POST /api -> Google Apps Script web app (same job as the dev proxy in vite.config.js).
 // Set the Vercel environment variable GAS_API_URL to the Apps Script /exec URL.
-const ACTIONS = ['authStatus', 'login', 'setupFirstAdmin', 'originalHealth', 'originalList', 'originalSave', 'uploadFile', 'masterData', 'usersList', 'userSave', 'callHistory', 'aiAsk', 'waVisit', 'checklistData', 'masterAdd'];
+const ACTIONS = ['authStatus', 'login', 'googleLogin', 'visitFormGet', 'visitFormSubmit', 'setupFirstAdmin', 'originalHealth', 'originalList', 'originalSave', 'uploadFile', 'masterData', 'usersList', 'userSave', 'callHistory', 'aiAsk', 'waVisit', 'checklistData', 'masterAdd'];
 
 export const config = { api: { bodyParser: { sizeLimit: '16mb' } }, maxDuration: 60 };
 

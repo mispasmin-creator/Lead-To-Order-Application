@@ -34,6 +34,7 @@ export async function call(name,arg){
     if(SESSION_ERR.test(result.error||'')&&name!=='login'){setSession(null);onLogout(result.error);}
     throw Error(result.error||'API request failed');
   }
+  if(result.token){const s=getSession();if(s&&s.token===token)setSession({...s,token:result.token});} // renewed login (one-time login)
   return result.data;
 }
 // Which modules (Dashboard + sheet names) the user may open.

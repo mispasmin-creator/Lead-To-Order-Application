@@ -5,6 +5,7 @@ const P={
  dashboard:<><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></>,
  refresh:<><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></>,
  close:<><path d="M6 6l12 12M18 6L6 18"/></>,
+ menu:<><path d="M4 6h16M4 12h16M4 18h16"/></>,
  left:<path d="M15 6l-6 6 6 6"/>,
  right:<path d="M9 6l6 6-6 6"/>,
  down:<path d="M6 9l6 6 6-6"/>,
