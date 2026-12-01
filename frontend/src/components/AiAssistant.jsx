@@ -3,16 +3,91 @@ import {call} from '../services/api.js';
 import {Icon} from './Icon.jsx';
 
 // Chat page for the AI Assistant. The backend (Code.gs aiAsk) reads only the data this user may open; the OpenAI key stays on the server.
-const STARTERS=[
- {icon:'clock',text:'Aaj ke overdue kaam kya hain?'},
- {icon:'trend',text:'Is hafte kitni nayi enquiries aayi aur kitne orders mile?'},
- {icon:'users',text:'Sales person wise pending kaam batao'},
- {icon:'truck',text:'Overdue customer visits ki list do'},
- {icon:'id',text:'Aarti Sponge customer ki poori jaankari do'},
- {icon:'mail',text:'NBD follow-up ke liye ek WhatsApp message draft karo'}];
-const FOLLOWUPS=['Sirf overdue dikhao','Sales person wise batao','Iska WhatsApp message banao'];
-// No chat history: one chat, kept only while the page is open. Old saved chats are removed from the browser.
-const OLD_KEY='sg_ai_chat',OLD_STORE='sg_ai_chats_';
+// Starter questions in groups; a card shows only when the user has the module it needs (need = any of these modules, none = everyone)
+const GROUPS = [
+  {
+    title: 'Daily Tasks',
+    items: [
+      {
+        icon: 'clock',
+        title: 'Overdue Tasks',
+        text: 'Show me all overdue tasks as of today.',
+        sub: 'Pending and delayed activities across all modules'
+      },
+      {
+        icon: 'users',
+        title: 'Salesperson-wise Pending Tasks',
+        text: 'Show pending tasks for each salesperson.',
+        sub: 'Task-wise and employee-wise pending summary'
+      },
+      {
+        icon: 'check',
+        title: 'Checklist & Delegation',
+        text: 'Show pending checklist and delegation tasks for each salesperson.',
+        sub: 'Pending and overdue task details',
+        need: ['Checklist & Delegation']
+      }
+    ]
+  },
+  {
+    title: 'Sales & Orders',
+    items: [
+      {
+        icon: 'trend',
+        title: 'Weekly Business Summary',
+        text: 'How many new enquiries were received and how many orders were confirmed this week?',
+        sub: 'Enquiries, offers and confirmed orders',
+        need: ['Lead', 'Crr', 'Nbd Enquiry', 'Offer Fms']
+      },
+      {
+        icon: 'doc',
+        title: 'Pending Order Quantity',
+        text: 'Show a DO-wise list of all orders with pending quantities.',
+        sub: 'Order-wise pending quantity report',
+        need: ['Order to Collection']
+      },
+      {
+        icon: 'factory',
+        title: 'Yesterday’s Billing Summary',
+        text: 'How many bills were generated yesterday, and what was their total value?',
+        sub: 'Daily billing count and total billing amount',
+        need: ['Order to Collection']
+      }
+    ]
+  },
+  {
+    title: 'Customers & Visits',
+    items: [
+      {
+        icon: 'truck',
+        title: 'Overdue Customer Visits',
+        text: 'Show me the list of overdue customer visits.',
+        sub: 'Customer name, salesperson and planned visit date',
+        need: ['Customer Visit']
+      },
+      {
+        icon: 'id',
+        title: 'Customer Profile',
+        text: 'Show me the complete customer profile of Aarti Sponge.',
+        sub: 'Customer details, KYC, visit history and pending activities',
+        need: ['Customer Kyc', 'Customer Visit']
+      },
+      {
+        icon: 'mail',
+        title: 'WhatsApp Follow-up Draft',
+        text: 'Draft a professional WhatsApp follow-up message for NBD customers.',
+        sub: 'Personalized, ready-to-send message'
+      }
+    ]
+  }
+];
+
+// Chat history is not stored permanently.
+// The current conversation remains available only during the active session.
+// Previous browser-stored chat history is no longer used.
+
+const OLD_KEY = 'sg_ai_chat';
+const OLD_STORE = 'sg_ai_chats_';
 
 // Record IDs in answers -> clickable (opens the record in its module). TEST- prefixed test IDs work too.
 const ID_RE=/\b(?:TEST-)?(?:LE|LD|CRR|NBD|OFF|KYC|Kyc|VIS|CN|CASE)-[A-Za-z0-9]+\b/g;
@@ -58,7 +133,7 @@ export function AiAssistant({user,onOpenRecord}){
  const [q,setQ]=useState(''),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[copied,setCopied]=useState(-1);
  const end=useRef(null),box=useRef(null);
  useEffect(()=>{try{Object.keys(localStorage).filter(k=>k.indexOf(OLD_STORE)===0).forEach(k=>localStorage.removeItem(k));sessionStorage.removeItem(OLD_KEY)}catch{}},[]);
- useEffect(()=>{end.current&&end.current.scrollIntoView({behavior:'smooth',block:'end'})},[msgs.length,busy]);
+ useEffect(()=>{if(msgs.length||busy)end.current&&end.current.scrollIntoView({behavior:'smooth',block:'end'})},[msgs.length,busy]); // welcome screen stays at the top
  const newChat=()=>{if(busy)return;setMsgs([]);setErr('');setQ('');box.current&&box.current.focus()};
  useEffect(()=>{const t=box.current;if(t){t.style.height='auto';t.style.height=Math.min(160,t.scrollHeight)+'px'}},[q]);
  async function ask(text){const question=String(text??q).trim();if(!question||busy)return;setErr('');setQ('');
@@ -69,27 +144,32 @@ export function AiAssistant({user,onOpenRecord}){
  const copy=async(t,i)=>{try{await copyRich(document.getElementById('ai-ans-'+i),t);setCopied(i);setTimeout(()=>setCopied(-1),1500)}catch{}};
  const qOf=i=>{for(let k=i-1;k>=0;k--)if(msgs[k].role==='user')return msgs[k].content;return ''};
  const time=t=>t?new Date(t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):'';
- const lastAi=msgs.length>0&&msgs[msgs.length-1].role==='assistant'; // boolean: a bare 0 would be drawn on the page
+ const mods=String(user.modules||'').split(',').map(x=>x.trim()),all=user.role==='Admin'||mods.includes('*');
+ const groups=GROUPS.map(g=>({...g,items:g.items.filter(s=>all||!s.need||s.need.some(n=>mods.includes(n)))})).filter(g=>g.items.length);
+ const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<17?'Good afternoon':'Good evening',first=String(user.name||user.username||'').trim().split(/\s+/)[0];
  return <section className="ai-page ai-noside">
   <div className="ai-main">
-  <div className="ai-top"><div><h1>AI Assistant</h1><span className="sheetchip">Asks your live data · read-only</span></div><div className="headact">{msgs.length>0&&<button onClick={newChat} disabled={busy}><Icon name="plus" size={15}/> New chat</button>}</div></div>
+  <div className="ai-top"><span className="ai-top-logo"><Icon name="ai" size={18}/></span><div><h1>AI Assistant</h1><span className="ai-live"><i/>Live data · read-only</span></div><div className="headact">{msgs.length>0&&<button onClick={newChat} disabled={busy}><Icon name="plus" size={15}/> New chat</button>}</div></div>
   <div className="ai-scroll"><div className="ai-chat">
-   {msgs.length===0&&<div className="ai-welcome"><span className="ai-logo"><Icon name="ai" size={26}/></span><h2>Hello! {user.name||user.username}!</h2><p>Ask me anything about leads, enquiries, quotations, visits, campaigns, or pending tasks. I can only access the data visible to you in the app, and I won't make any changes.</p>
-    <div className="ai-starters">{STARTERS.map(s=><button key={s.text} type="button" onClick={()=>ask(s.text)}><span><Icon name={s.icon} size={16}/></span>{s.text}</button>)}</div></div>}
+   {msgs.length===0&&<div className="ai-welcome">
+    <div className="ai-hero"><span className="ai-logo"><Icon name="ai" size={26}/></span><h2>{greet}, {first}! 👋</h2>
+     <p>Ask me anything about leads, enquiries, offers, orders, visits, or pending tasks. I provide answers based on your <b>live data</b> without making any changes.</p>
+     <div className="ai-feats"><span><Icon name="trend" size={14}/>Live data</span><span><Icon name="lock" size={14}/>I only read the data; I don't make any changes.</span><span><Icon name="doc" size={14}/>PDF / Excel export</span></div></div>
+    {groups.map(g=><div className="ai-group" key={g.title}><h5>{g.title}</h5><div className="ai-starters">{g.items.map(s=><button key={s.text} type="button" onClick={()=>ask(s.text)} title={s.text}><span><Icon name={s.icon} size={17}/></span><div><b>{s.title}</b><small>{s.sub}</small></div><Icon name="right" size={15} className="ai-go"/></button>)}</div></div>)}</div>}
    {msgs.map((m,i)=><div key={i} className={'ai-msg '+m.role}>{m.role==='assistant'&&<span className="ai-av"><Icon name="ai" size={15}/></span>}
     <div className="ai-col"><div className="ai-bubble" id={'ai-ans-'+i}>{m.role==='assistant'?<Rich text={m.content} onOpen={onOpenRecord}/>:m.content}</div>
      <div className="ai-meta">{time(m.at)}{m.role==='assistant'&&<><button type="button" title="Copy (tables paste into Excel / Word / WhatsApp)" onClick={()=>copy(m.content,i)}>{copied===i?'Copied ✓':'Copy'}</button><button type="button" title="Download as PDF (choose Save as PDF)" onClick={()=>exportPdf(document.getElementById('ai-ans-'+i),qOf(i))}>PDF</button><button type="button" title="Download tables for Excel (.csv)" onClick={()=>exportExcel(m.content)}>Excel</button></>}</div></div></div>)}
    {busy&&<div className="ai-msg assistant"><span className="ai-av"><Icon name="ai" size={15}/></span><div className="ai-bubble ai-typing"><i/><i/><i/><span>Fetching your data… Please wait…</span></div></div>}
-   {lastAi&&!busy&&<div className="ai-follow">{FOLLOWUPS.map(f=><button key={f} type="button" onClick={()=>ask(f)}>{f}</button>)}</div>}
    <div ref={end}/>
   </div></div>
   <div className="ai-dock">
    {err&&<div className="error ai-err" role="alert">{err} <button type="button" onClick={()=>ask()}>Try again</button></div>}
    <form className="ai-input" onSubmit={e=>{e.preventDefault();ask()}}>
-    <textarea ref={box} rows={1} value={q} placeholder="Type your question here… (Press Enter to send, Shift + Enter for a new line)" onChange={e=>setQ(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask()}}} disabled={busy} maxLength={2000}/>
-    <button className="primary" disabled={busy||!q.trim()} aria-label="Send">{busy?'…':'Send'}</button>
+    <span className="ai-in-ico"><Icon name="ai" size={17}/></span>
+    <textarea ref={box} rows={1} value={q} onChange={e=>setQ(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask()}}} disabled={busy} maxLength={2000} aria-label="Your question"/>
+    <button className="ai-send" disabled={busy||!q.trim()} aria-label="Send" title="Send (Enter)">{busy?<span className="ai-spin"/>:<Icon name="send" size={18}/>}</button>
    </form>
-   <p className="ai-foot"></p>
+   <p className="ai-foot"><kbd>Enter</kbd> bhejo · <kbd>Shift</kbd>+<kbd>Enter</kbd> nayi line · Record ID par click karke seedha record kholiye</p>
   </div>
   </div>
  </section>

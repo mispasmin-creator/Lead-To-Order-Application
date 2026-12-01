@@ -34,7 +34,7 @@ const dueOf=(r,s)=>{const t=s.tracker?Date.parse(r.values[s.tracker.next-1]):Dat
 const won=(n,r)=>n==='Crr'?lc(r.values[27])==='order received'||lc(r.values[9])==='yes':n==='Nbd Enquiry'?lc(r.values[35])==='order received':false;
 const lost=(n,r)=>n==='Crr'?lc(r.values[27])==='order not received':n==='Nbd Enquiry'?['no','order not received'].includes(lc(r.values[35])):false;
 export function SalesReport({rowsBy}){
- const now=Date.now(),P={};
+ const now=dayStart(Date.now()),P={}; // overdue = due before today (same as the dashboard cards)
  const get=name=>P[name]||(P[name]={name,leads:0,enq:0,offers:0,won:0,lost:0,pending:0,overdue:0});
  Object.entries(rowsBy).forEach(([n,rows])=>{const cfg=schema[n],pc=personCol(cfg);if(!pc)return;
   rows.forEach(r=>{const who=String(r.values[pc-1]||'').trim();if(!who)return;const p=get(who);

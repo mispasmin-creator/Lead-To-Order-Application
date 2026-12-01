@@ -26,6 +26,8 @@ const P={
  lock:<><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></>,
  logout:<><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></>,
  ai:<><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></>,
+ send:<><path d="M5 12h13"/><path d="M12 5l7 7-7 7"/></>,
+ check:<path d="M5 12l5 5 9-10"/>,
  alert:<><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></>
 };
 export function Icon({name,size=18,className=''}){return <svg className={'ico '+className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{P[name]}</svg>}
