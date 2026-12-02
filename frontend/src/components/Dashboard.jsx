@@ -20,10 +20,10 @@ const partyOf=cfg=>{const i=cfg.headers.findIndex(h=>/party name|name of (the )?
 const dueAt=(r,s)=>{const t=s.tracker?Date.parse(r.values[s.tracker.next-1]):Date.parse(r.planned?.[s.planned]||r.values[s.planned-1]);return isNaN(t)?null:t};
 const ago=t=>{const d=Math.floor((Date.now()-t)/864e5);return d<=0?'Today':d===1?'Yesterday':d<30?d+' days ago':new Date(t).toLocaleDateString('en-IN',{day:'numeric',month:'short'})};
 function Bar({label,value,max,color}){return <div className="d-bar"><span>{label}</span><div className="d-bg"><div style={{width:(max?value/max*100:0)+'%',background:color}}/></div><b>{value}</b></div>}
-export function Dashboard({goTo,only,userName}){
+export function Dashboard({goTo,only,userName,onData}){
  const NAMES=only||Object.keys(schema);const FIRM_COLS=FIRM_COLS_ALL.filter(n=>NAMES.includes(n));
  const [data,setData]=useState({}),[errors,setErrors]=useState({}),[loading,setLoading]=useState(true),[firm,setFirm]=useState('All firms'),[range,setRange]=useState('all'),[person,setPerson]=useState('All sales persons');
- async function load(){setLoading(true);const names=NAMES;const res=await Promise.allSettled(names.map(n=>call('originalList',{sheet:n})));const d={},e={};res.forEach((r,i)=>{if(r.status==='fulfilled')d[names[i]]=r.value?.rows||[];else e[names[i]]=r.reason?.message||'Failed'});setData(d);setErrors(e);setLoading(false)}
+ async function load(){setLoading(true);const names=NAMES;const res=await Promise.allSettled(names.map(n=>call('originalList',{sheet:n})));const d={},e={};res.forEach((r,i)=>{if(r.status==='fulfilled')d[names[i]]=r.value?.rows||[];else e[names[i]]=r.reason?.message||'Failed'});setData(d);setErrors(e);setLoading(false);if(onData)Object.keys(d).forEach(n=>onData(n,d[n]))}
  useEffect(()=>{load()},[]);
  const firms=useMemo(()=>Array.from(new Set(Object.entries(data).flatMap(([n,rows])=>schema[n].firmColumn?rows.map(r=>r.values[schema[n].firmColumn-1]):[]).filter(Boolean))).sort(),[data]);
  const persons=useMemo(()=>Array.from(new Set(NAMES.flatMap(n=>{const pc=personCol(schema[n]);return pc?(data[n]||[]).map(r=>String(r.values[pc-1]||'').trim()):[]}).filter(Boolean))).sort(),[data]);

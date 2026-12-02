@@ -24,7 +24,16 @@ function demo(name){
   if(name==='masterData')return {headers:[],lists:{}};
   throw Error(demoMessage);
 }
-export async function call(name,arg){
+// Lists: the same sheet asked twice at once (page load: sidebar counts + dashboard) is fetched once; a result is reused for 10 seconds. Any save clears it.
+const LIST_CACHE=new Map();
+export function call(name,arg){
+  if(name==='originalSave')LIST_CACHE.clear();
+  if(name!=='originalList')return rawCall(name,arg);
+  const k=arg&&arg.sheet,hit=LIST_CACHE.get(k);
+  if(hit&&Date.now()-hit.t<10000)return hit.p;
+  const p=rawCall(name,arg);LIST_CACHE.set(k,{p,t:Date.now()});p.catch(()=>LIST_CACHE.delete(k));return p;
+}
+async function rawCall(name,arg){
   let res,result;
   const token=getSession()?.token;
   try{res=await fetch(URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:name,payload:arg,token})});result=await res.json();}

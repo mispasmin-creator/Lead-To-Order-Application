@@ -155,7 +155,7 @@ function originalHealth(){const enabled=true;return Object.keys(DIRECT_SCHEMA).m
 function originalList(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');const r=listRows_(p.sheet);if(myFirms_())r.rows=r.rows.filter(x=>firmOk_(p.sheet,x.values));return r;}
 // firm check before saving: the existing record and a new / changed firm value must both be one of the user's firms
 function firmGuard_(p){const l=myFirms_(),c=DIRECT_SCHEMA[p.sheet];if(!l||!c.firmColumn)return;if(p.row){const s=direct_sheet_(p.sheet),row=Number(p.row);if(Number.isInteger(row)&&row>c.header&&row<=s.getLastRow()){const v=s.getRange(row,1,1,c.width).getDisplayValues()[0];if(v[c.id-1]&&!firmOk_(p.sheet,v))throw Error('You do not have access to this firm');}}const nf=p.fields&&p.fields[c.firmColumn];if(nf!==undefined&&String(nf).trim()&&!l.includes(String(nf).trim().toLowerCase()))throw Error('You can only use your firm(s): '+ME_.firms);}
-function originalSave(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');firmGuard_(p);const lock=LockService.getScriptLock();lock.waitLock(30000);try{if(p.sheet===FV_.sheet)fvBeforeSave_(p);const res=direct_save_(p);if(!res.duplicate){visitAfterSave_(p,res);if(p.sheet===FV_.sheet)fvAfterSave_(p,res);if(p.sheet==='Nbd Enquiry'&&Number(p.stage)===1)nbdAfterCall_(p,res);if(p.sheet==='Campaign')campaignAfterSave_(p,res);if(p.sheet==='Complaint Tracker')complaintAfterSave_(p,res);}return res;}finally{lock.releaseLock();}}
+function originalSave(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');firmGuard_(p);const lock=LockService.getScriptLock();lock.waitLock(30000);try{if(p.sheet===FV_.sheet)fvBeforeSave_(p);const res=direct_save_(p);if(!res.duplicate){visitAfterSave_(p,res);if(p.sheet===FV_.sheet)fvAfterSave_(p,res);if(p.sheet==='Nbd Enquiry'&&Number(p.stage)===1)nbdAfterCall_(p,res);if(p.sheet==='Campaign')campaignAfterSave_(p,res);if(p.sheet==='Complaint Tracker')complaintAfterSave_(p,res);fvFromStatus_(p,res);}return res;}finally{lock.releaseLock();}}
 
 // ---- KYC -> Customer Visit automation --------------------------------------
 // Next Visit Date = KYC "Last Visit Date" + "Frequency" (days).
@@ -1038,6 +1038,14 @@ function fvCreate_(src,id,party,firm,person,purpose,when){if(!String(party||'').
  return {id:res.id,row:res.row,created:true};}
 function fvAfterSave_(p,res){if(Number(p.stage)!==1)return;const c=DIRECT_SCHEMA[FV_.sheet],s=direct_sheet_(FV_.sheet),r=s.getRange(res.row,1,1,c.width),v=r.getDisplayValues()[0];if(!v[FV_.actual-1])return;
  try{res.writeBack=fvWriteBack_(v,r.getValues()[0]);}catch(e){res.writeBackError=e.message;console.log('Field visit write-back failed: '+e.message);}SpreadsheetApp.flush();}
+// "Field Visit" chosen in a status dropdown of Lead (Next Action) / NBD Enquiry (Current Stage) / Lost Order (Status) -> a Field Visit is planned automatically
+function fvFromStatus_(p,res){try{const sh=p.sheet,st=Number(p.stage),pick=x=>/^(field visit|arrange visit)$/i.test(String(x||'').trim());
+ const cfg={'Lead':{stage:2,flag:19,firm:3,person:5,party:6,when:24},'Nbd Enquiry':{stage:1,flag:37,firm:4,person:8,party:9},'Order Not Received':{stage:0,flag:14,firm:4,person:8,party:5}}[sh];if(!cfg||st!==cfg.stage)return;
+ const c=DIRECT_SCHEMA[sh],s=direct_sheet_(sh),r=s.getRange(res.row,1,1,c.width),v=r.getDisplayValues()[0],raw=r.getValues()[0];if(!pick(v[cfg.flag-1]))return;
+ let day='';const w=cfg.when?raw[cfg.when-1]:(p.call&&p.call.next);if(w instanceof Date)day=Utilities.formatDate(w,CFG.tz,'yyyy-MM-dd');else if(/^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(String(w||'')))day=String(w).slice(0,10);
+ const why={'Lead':'Lead visit','Nbd Enquiry':'NBD enquiry visit','Order Not Received':'Lost order visit - '+String(v[11]||'').slice(0,80)}[sh];
+ if(!String(v[cfg.person-1]).trim()){res.fieldVisitError='Field Visit not created: sales person is blank';return;}
+ res.fieldVisit=fvCreate_(sh,v[c.id-1],v[cfg.party-1],v[cfg.firm-1],v[cfg.person-1],why,day);}catch(e){res.fieldVisitError=e.message;}}
 // one line about the visit for the source record
 function fvSummary_(v){const g=k=>String(v[k-1]||'').trim();return ['Field visit '+g(2)+(g(12)?' ('+g(12)+')':''),g(15)?'met '+g(15)+(g(16)?' ('+g(16)+')':''):'',g(20),g(21)?'Next: '+g(21):''].filter(Boolean).join(' - ').slice(0,450);}
 const fvDay_=(raw,disp)=>raw instanceof Date?new Date(Utilities.formatDate(raw,CFG.tz,'yyyy-MM-dd')+'T10:00:00+05:30'):dateInput_(/^\d{4}-\d{2}-\d{2}$/.test(String(disp||''))?disp:'');
@@ -1127,8 +1135,8 @@ function partyWords_(x){return String(x||'').toLowerCase().replace(/[^a-z]/g,' '
 function sameCompany_(a,b){const A=partyWords_(a),B=partyWords_(b);return A.length>0&&A.some(w=>B.indexOf(w)>=0);}
 let NBD_CALLS_=null;
 // enquiry no. (lower case) -> calls, oldest first: {t, at, by, status, stage, say, next, remarks, order, src}
-function nbdCalls_(){if(NBD_CALLS_)return NBD_CALLS_;const out={},add=(k,c)=>{(out[k]||(out[k]=[])).push(c);};
- let party={};try{direct_list_('Nbd Enquiry').rows.forEach(r=>{party[aiLc_(r.values[1])]=r.values[8];});}catch(e){}
+function nbdCalls_(rows){if(NBD_CALLS_)return NBD_CALLS_;const out={},add=(k,c)=>{(out[k]||(out[k]=[])).push(c);};
+ let party={};try{(rows||direct_list_('Nbd Enquiry').rows).forEach(r=>{party[aiLc_(r.values[1])]=r.values[8];});}catch(e){}
  const log=ss_().getSheetByName(CALL_LOG_SHEET);
  if(log&&log.getLastRow()>1)log.getRange(2,1,log.getLastRow()-1,CALL_LOG_HEADERS.length).getDisplayValues().forEach(r=>{const k=aiLc_(r[1]);if(!k)return;
   add(k,{t:Date.parse(r[0])||0,at:r[0],by:r[3],status:r[4],stage:r[5],say:r[6],next:r[7],remarks:r[8],order:/order received/i.test(r[4])?'Yes':/order not received/i.test(r[4])?'No':'',src:'App'});});
@@ -1138,9 +1146,9 @@ function nbdCalls_(){if(NBD_CALLS_)return NBD_CALLS_;const out={},add=(k,c)=>{(o
  Object.keys(out).forEach(k=>out[k].sort((a,b)=>a.t-b.t));NBD_CALLS_=out;return out;}
 // records of a module as the app shows them: NBD follow-up due = next call date; Nbd Call Tracker = one line per NBD enquiry built from the data
 function listRows_(n){if(n==='Nbd Call Tracker')return nbdTrackerView_();const r=direct_list_(n);
- if(n==='Nbd Enquiry'){const calls=nbdCalls_();r.rows.forEach(x=>{const cs=calls[aiLc_(x.values[1])];if(!cs||!cs.length)return;const nx=Date.parse(cs[cs.length-1].next);if(!isNaN(nx))x.planned[33]=new Date(nx).toISOString();});}
+ if(n==='Nbd Enquiry'){const calls=nbdCalls_(r.rows);r.rows.forEach(x=>{const cs=calls[aiLc_(x.values[1])];if(!cs||!cs.length)return;const nx=Date.parse(cs[cs.length-1].next);if(!isNaN(nx))x.planned[33]=new Date(nx).toISOString();});}
  return r;}
-function nbdTrackerView_(){const c=DIRECT_SCHEMA['Nbd Call Tracker'],calls=nbdCalls_(),src=direct_list_('Nbd Enquiry');
+function nbdTrackerView_(){const c=DIRECT_SCHEMA['Nbd Call Tracker'],src=direct_list_('Nbd Enquiry'),calls=nbdCalls_(src.rows);
  const rows=src.rows.map(r=>{const v=r.values,cs=calls[aiLc_(v[1])]||[],last=cs[cs.length-1]||{},ts=aiLc_(v[35]),closed=ts==='order received'||ts==='no';
   const order=ts==='order received'?'Yes':ts==='no'?'No':(last.order||'');
   const out=[v[1],String(v[21]||'').split(',').filter(x=>x.trim()).length||'',v[3],v[8],v[17],v[18],v[10],v[7],v[9],v[6],v[0],last.heat||v[4],v[36],last.at||'',last.say||'',closed?'':(last.next||''),cs.length,order,v[35],last.remarks||'',closed?'':(last.next||'')].map(x=>String(x==null?'':x));
