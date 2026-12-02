@@ -1,4 +1,5 @@
 import {React,useState,useEffect,useMemo} from '../runtime.js';
+import {ProfileChip} from './ProfileChip.jsx';
 import {Icon} from './Icon.jsx';
 import {flowData,Sankey,Conversion,Trend} from './FlowCharts.jsx';
 import {SalesReport,RANGES,rangeStart,inRange,personCol} from './DashReports.jsx';
@@ -20,7 +21,7 @@ const partyOf=cfg=>{const i=cfg.headers.findIndex(h=>/party name|name of (the )?
 const dueAt=(r,s)=>{const t=s.tracker?Date.parse(r.values[s.tracker.next-1]):Date.parse(r.planned?.[s.planned]||r.values[s.planned-1]);return isNaN(t)?null:t};
 const ago=t=>{const d=Math.floor((Date.now()-t)/864e5);return d<=0?'Today':d===1?'Yesterday':d<30?d+' days ago':new Date(t).toLocaleDateString('en-IN',{day:'numeric',month:'short'})};
 function Bar({label,value,max,color}){return <div className="d-bar"><span>{label}</span><div className="d-bg"><div style={{width:(max?value/max*100:0)+'%',background:color}}/></div><b>{value}</b></div>}
-export function Dashboard({goTo,only,userName,onData}){
+export function Dashboard({goTo,only,userName,onData,user,onLogout}){
  const NAMES=only||Object.keys(schema);const FIRM_COLS=FIRM_COLS_ALL.filter(n=>NAMES.includes(n));
  const [data,setData]=useState({}),[errors,setErrors]=useState({}),[loading,setLoading]=useState(true),[firm,setFirm]=useState('All firms'),[range,setRange]=useState('all'),[person,setPerson]=useState('All sales persons');
  async function load(){setLoading(true);const names=NAMES;const res=await Promise.allSettled(names.map(n=>call('originalList',{sheet:n})));const d={},e={};res.forEach((r,i)=>{if(r.status==='fulfilled')d[names[i]]=r.value?.rows||[];else e[names[i]]=r.reason?.message||'Failed'});setData(d);setErrors(e);setLoading(false);if(onData)Object.keys(d).forEach(n=>onData(n,d[n]))}
@@ -67,7 +68,7 @@ export function Dashboard({goTo,only,userName,onData}){
  const recentList=sheets.flatMap(s=>{const cfg=schema[s.name],pc=partyOf(cfg);return s.rows.map(r=>({sheet:s.name,id:r.values[cfg.id-1],party:pc?r.values[pc-1]:'',t:cfg.timestamp?Date.parse(r.values[cfg.timestamp-1]):NaN}))}).filter(x=>!isNaN(x.t)).sort((a,b)=>b.t-a.t).slice(0,10);
  return <section className="dash dash2">
   <div className="pagehead"><div><h1>{greet}{userName?', '+userName:''} 👋</h1><span className="d-sub">{new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · {range==='all'?'All time':RANGES.find(x=>x[0]===range)[1]}{person!=='All sales persons'?' · '+person:''}{firm!=='All firms'?' · '+firm:''} · <i className="d-livedot"/>live</span></div>
-   <div className="headact"><select aria-label="Date range" value={range} onChange={e=>setRange(e.target.value)}>{RANGES.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>{persons.length>0&&<select aria-label="Sales person" value={person} onChange={e=>setPerson(e.target.value)}>{['All sales persons',...persons].map(p=><option key={p}>{p}</option>)}</select>}{firms.length>0&&<select aria-label="Firm" value={firm} onChange={e=>setFirm(e.target.value)}>{['All firms',...firms].map(f=><option key={f}>{f}</option>)}</select>}<button onClick={load} disabled={loading}>{loading?'Loading…':<><Icon name="refresh" size={15}/> Refresh</>}</button></div></div>
+   <div className="headact"><select aria-label="Date range" value={range} onChange={e=>setRange(e.target.value)}>{RANGES.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>{persons.length>0&&<select aria-label="Sales person" value={person} onChange={e=>setPerson(e.target.value)}>{['All sales persons',...persons].map(p=><option key={p}>{p}</option>)}</select>}{firms.length>0&&<select aria-label="Firm" value={firm} onChange={e=>setFirm(e.target.value)}>{['All firms',...firms].map(f=><option key={f}>{f}</option>)}</select>}<button onClick={load} disabled={loading}>{loading?'Loading…':<><Icon name="refresh" size={15}/> Refresh</>}</button>{user&&<ProfileChip user={user} onLogout={onLogout}/>}</div></div>
   {Object.keys(errors).length>0&&<div className="error" role="alert">Could not load: {Object.entries(errors).map(([n,m])=>n+' ('+m+')').join(', ')}</div>}
   <div className="d-kpis d-kpis5">{kpis.map(x=><article key={x.k} className={'k-'+x.t+(x.go?' k-click':'')} onClick={x.go?()=>{setTab('overview');setList(x.go)}:undefined} role={x.go?'button':undefined} tabIndex={x.go?0:undefined}>
    <div className="k-top"><span>{x.k}</span><i className="k-ic"><Icon name={x.ic} size={17}/></i></div><strong>{loading?'…':x.v}</strong><small>{x.s}</small>{x.bar!==undefined&&!loading&&<div className="k-bar"><div style={{width:Math.min(100,Math.round(x.bar*100))+'%'}}/></div>}</article>)}</div>
