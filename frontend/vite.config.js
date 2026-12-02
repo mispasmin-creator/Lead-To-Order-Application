@@ -1,5 +1,5 @@
 import {defineConfig,loadEnv} from 'vite';
-const ACTIONS=['authStatus','login','googleLogin','visitFormGet','visitFormSubmit','setupFirstAdmin','originalHealth','originalList','originalSave','uploadFile','masterData','usersList','userSave','callHistory','aiAsk','waVisit','checklistData','masterAdd'];
+const ACTIONS=['authStatus','login','googleLogin','visitFormGet','visitFormSubmit','setupFirstAdmin','originalHealth','originalList','originalSave','uploadFile','masterData','usersList','userSave','callHistory','aiAsk','waVisit','waFieldVisit','dashTargets','dashTargetSave','checklistData','masterAdd'];
 export default defineConfig(({mode})=>{
  const env=loadEnv(mode,process.cwd(),'');
  return {server:{host:true,port:5173,strictPort:true},plugins:[{name:'gas-proxy',configureServer(server){

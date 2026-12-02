@@ -90,8 +90,8 @@ const OLD_KEY = 'sg_ai_chat';
 const OLD_STORE = 'sg_ai_chats_';
 
 // Record IDs in answers -> clickable (opens the record in its module). TEST- prefixed test IDs work too.
-const ID_RE=/\b(?:TEST-)?(?:LE|LD|CRR|NBD|OFF|KYC|Kyc|VIS|CN|CASE)-[A-Za-z0-9]+\b/g;
-const SHEET_OF={LE:'Lead',LD:'Lead',CRR:'Crr',NBD:'Nbd Enquiry',OFF:'Offer Fms',KYC:'Customer Kyc',VIS:'Customer Visit',CN:'Campaign',CASE:'Order Not Received'};
+const ID_RE=/\b(?:TEST-)?(?:LE|LD|CRR|NBD|OFF|KYC|Kyc|VIS|CN|CASE|CMP|FV)-[A-Za-z0-9]+\b/g;
+const SHEET_OF={LE:'Lead',LD:'Lead',CRR:'Crr',NBD:'Nbd Enquiry',OFF:'Offer Fms',KYC:'Customer Kyc',VIS:'Customer Visit',CN:'Campaign',CASE:'Order Not Received',CMP:'Complaint Tracker',FV:'Field Visit'};
 const sheetOf=id=>SHEET_OF[id.replace(/^TEST-/i,'').split('-')[0].toUpperCase()];
 
 // Small, safe markdown: # headings, **bold**, bullet / numbered lists, | tables |, IDs as links. React escapes all text.

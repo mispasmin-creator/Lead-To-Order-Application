@@ -35,6 +35,14 @@ import OrderNotReceivedStage3SampleReceived from '../original-pages/OrderNotRece
 import OrderNotReceivedStage4Test1 from '../original-pages/OrderNotReceived/Stage4Test1.jsx';
 import OrderNotReceivedStage5Test2 from '../original-pages/OrderNotReceived/Stage5Test2.jsx';
 import OrderNotReceivedStage6ManagementAction from '../original-pages/OrderNotReceived/Stage6ManagementAction.jsx';
+import ComplaintTrackerStage1RegisterComplaint from '../original-pages/ComplaintTracker/Stage1RegisterComplaint.jsx';
+import ComplaintTrackerStage2AssignComplaint from '../original-pages/ComplaintTracker/Stage2AssignComplaint.jsx';
+import ComplaintTrackerStage3SiteReport from '../original-pages/ComplaintTracker/Stage3SiteReport.jsx';
+import ComplaintTrackerStage4NextAction from '../original-pages/ComplaintTracker/Stage4NextAction.jsx';
+import ComplaintTrackerStage5FollowUpCall from '../original-pages/ComplaintTracker/Stage5FollowUpCall.jsx';
+import FieldVisitStage1PlanFieldVisit from '../original-pages/FieldVisit/Stage1PlanFieldVisit.jsx';
+import FieldVisitStage2VisitReport from '../original-pages/FieldVisit/Stage2VisitReport.jsx';
+import FieldVisitStage3VisitReview from '../original-pages/FieldVisit/Stage3VisitReview.jsx';
 export const ORIGINAL_PAGES={
   "Lead:0": LeadStage1LeadsReceived,
   "Lead:1": LeadStage2UpdateDetails,
@@ -73,4 +81,12 @@ export const ORIGINAL_PAGES={
   "Order Not Received:3": OrderNotReceivedStage4Test1,
   "Order Not Received:4": OrderNotReceivedStage5Test2,
   "Order Not Received:5": OrderNotReceivedStage6ManagementAction,
+  "Complaint Tracker:0": ComplaintTrackerStage1RegisterComplaint,
+  "Complaint Tracker:1": ComplaintTrackerStage2AssignComplaint,
+  "Complaint Tracker:2": ComplaintTrackerStage3SiteReport,
+  "Complaint Tracker:3": ComplaintTrackerStage4NextAction,
+  "Complaint Tracker:4": ComplaintTrackerStage5FollowUpCall,
+  "Field Visit:0": FieldVisitStage1PlanFieldVisit,
+  "Field Visit:1": FieldVisitStage2VisitReport,
+  "Field Visit:2": FieldVisitStage3VisitReview,
 };

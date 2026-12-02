@@ -3,17 +3,18 @@ import {Icon} from './Icon.jsx';
 import {flowData,Sankey,Conversion,Trend} from './FlowCharts.jsx';
 import {SalesReport,RANGES,rangeStart,inRange,personCol} from './DashReports.jsx';
 import {call} from '../services/api.js';
+import {Goals} from './Goals.jsx';
 import schema from '../originalSchema.json';
 const now=()=>Date.now();
 const lc=(r,c)=>String(r.values[c-1]||'').trim().toLowerCase();const closedT=(r,t)=>lc(r,t.enquiry)==='yes'||lc(r,t.action)==='cancel';
-const pending=(r,s)=>s.tracker?Boolean(r.values[s.tracker.after-1])&&!closedT(r,s.tracker):Boolean(r.values[s.planned-1]&&!r.values[s.actual-1]);
-const complete=(r,s)=>s.tracker?closedT(r,s.tracker):Boolean(r.values[s.actual-1]);
+const pending=(r,s)=>s.tracker?Boolean(r.values[s.tracker.after-1])&&!closedT(r,s.tracker):Boolean(r.values[s.planned-1]&&(s.call&&s.call.status?!(s.call.closeOn||['no','order received']).includes(String(r.values[s.call.status-1]||'').trim().toLowerCase()):!r.values[s.actual-1]));
+const complete=(r,s)=>s.tracker?closedT(r,s.tracker):s.call&&s.call.status?(s.call.closeOn||['no','order received']).includes(String(r.values[s.call.status-1]||'').trim().toLowerCase()):Boolean(r.values[s.actual-1]);
 // overdue = due date before today (a step due today is "due today", not overdue)
 const today0=()=>{const d=new Date();d.setHours(0,0,0,0);return d.getTime()};
 const overdue=(r,s)=>pending(r,s)&&(s.tracker?Date.parse(r.values[s.tracker.next-1])<today0():Boolean(r.planned?.[s.planned])&&Date.parse(r.planned[s.planned])<today0());
-const LABEL={Lead:'Leads','Crr':'CRR enquiries','Nbd Enquiry':'NBD enquiries','Offer Fms':'Offers','Nbd Call Tracker':'Calls','Customer Kyc':'Customers (KYC)','Customer Visit':'Customer visits',Campaign:'Campaigns','Shutdown Inspection':'Shutdown inspections','Running Kiln Inspection':'Kiln inspections','Followup for Shutdown':'Shutdown follow-ups','Order Not Received':'Lost orders'};
-const ICON={Lead:'user','Crr':'doc','Nbd Enquiry':'mail','Offer Fms':'tag','Nbd Call Tracker':'phone','Customer Kyc':'id','Customer Visit':'truck',Campaign:'flame','Shutdown Inspection':'search','Running Kiln Inspection':'factory','Followup for Shutdown':'clock','Order Not Received':'alert'};
-const FIRM_COLS_ALL=['Lead','Crr','Nbd Enquiry','Offer Fms','Nbd Call Tracker','Order Not Received'];
+const LABEL={Lead:'Leads','Crr':'CRR enquiries','Nbd Enquiry':'NBD enquiries','Offer Fms':'Offers','Nbd Call Tracker':'Calls','Customer Kyc':'Customers (KYC)','Customer Visit':'Marketing visits',Campaign:'Campaigns','Shutdown Inspection':'Shutdown inspections','Running Kiln Inspection':'Kiln inspections','Followup for Shutdown':'Shutdown follow-ups','Order Not Received':'Lost orders','Complaint Tracker':'Complaints','Field Visit':'Field visits'};
+const ICON={Lead:'user','Crr':'doc','Nbd Enquiry':'mail','Offer Fms':'tag','Nbd Call Tracker':'phone','Customer Kyc':'id','Customer Visit':'truck',Campaign:'flame','Shutdown Inspection':'search','Running Kiln Inspection':'factory','Followup for Shutdown':'clock','Order Not Received':'alert','Complaint Tracker':'chat','Field Visit':'pin'};
+const FIRM_COLS_ALL=['Lead','Crr','Nbd Enquiry','Offer Fms','Nbd Call Tracker','Order Not Received','Complaint Tracker','Field Visit'];
 const partyOf=cfg=>{const i=cfg.headers.findIndex(h=>/party name|name of (the )?company|party names/i.test(h||''));return i<0?null:i+1};
 // due time of a pending step (tracker = next call date, else planned date)
 const dueAt=(r,s)=>{const t=s.tracker?Date.parse(r.values[s.tracker.next-1]):Date.parse(r.planned?.[s.planned]||r.values[s.planned-1]);return isNaN(t)?null:t};
@@ -52,7 +53,7 @@ export function Dashboard({goTo,only,userName}){
   const late=out.filter(x=>x.late).sort((a,b)=>b.late-a.late),today=out.filter(x=>!x.late);return {late,today};},[sheets]);
  const pctOver=P?Math.round(O/P*100):0;
  const kpis=[
-  {k:'Total records',v:T,s:(NAMES.length===12?'12 modules':NAMES.length+' modules'),t:'g',ic:'dashboard'},
+  {k:'Total records',v:T,s:NAMES.length+' modules',t:'g',ic:'dashboard'},
   {k:'Pending tasks',v:P,s:'Awaiting action',t:'a',ic:'clock',bar:trk?P/trk:0},
   {k:'Due today',v:work.today.length,s:'To be done today',t:'b',ic:'flame',go:'today'},
   {k:'Overdue',v:O,s:pctOver+'% of pending',t:'r',ic:'alert',bar:P?O/P:0,go:'late'},
@@ -73,6 +74,7 @@ export function Dashboard({goTo,only,userName}){
   <div className="d-tabs" role="tablist">{TABS.map(([k,l])=><button key={k} role="tab" aria-selected={tab===k} className={tab===k?'on':''} onClick={()=>setTab(k)}>{l}{k==='overview'&&work.late.length>0&&<em>{work.late.length}</em>}</button>)}</div>
 
   {tab==='overview'&&<>
+   {!loading&&<Goals rowsOf={n=>(data[n]||[]).filter(r=>keep(n,r))} names={NAMES} filtered={person!=='All sales persons'||firm!=='All firms'}/>}
    <div className="d-card d-focus"><div className="d-fh"><div><h3>Today's focus</h3><p>Oldest pending work first · click a row to open the record</p></div>
     <div className="d-seg"><button className={list==='late'?'on r':''} onClick={()=>setList('late')}>Overdue <b>{work.late.length}</b></button><button className={list==='today'?'on b':''} onClick={()=>setList('today')}>Due today <b>{work.today.length}</b></button></div></div>
     {loading?<p className="empty">Loading…</p>:items.length?<div className="d-flist">{items.slice(0,12).map((x,k)=><button key={k} className="d-fitem" onClick={()=>open(x)}>

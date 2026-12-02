@@ -27,7 +27,7 @@ export function inRange(cfg,r,start){if(start===null||!cfg.timestamp)return true
 
 // ---- the same pending logic the stage pages use
 const closedT=(r,t)=>lc(r.values[t.enquiry-1])==='yes'||lc(r.values[t.action-1])==='cancel';
-const isPending=(r,s)=>s.tracker?Boolean(r.values[s.tracker.after-1])&&!closedT(r,s.tracker):Boolean(s.actual&&r.values[s.planned-1]&&!r.values[s.actual-1]);
+const isPending=(r,s)=>s.tracker?Boolean(r.values[s.tracker.after-1])&&!closedT(r,s.tracker):Boolean(s.actual&&r.values[s.planned-1]&&(s.call&&s.call.status?!(s.call.closeOn||['no','order received']).includes(String(r.values[s.call.status-1]||'').trim().toLowerCase()):!r.values[s.actual-1]));
 const dueOf=(r,s)=>{const t=s.tracker?Date.parse(r.values[s.tracker.next-1]):Date.parse(r.planned?.[s.planned]||r.values[s.planned-1]);return isNaN(t)?null:t};
 
 // ---- 2. Sales-person report
