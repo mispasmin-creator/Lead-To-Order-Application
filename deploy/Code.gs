@@ -148,7 +148,15 @@ if(p.sheet==='Nbd Enquiry'&&i===2)next=null;
 if(next?.planned&&!current[next.planned-1]&&!formulas[next.planned-1]&&!fx_(p.sheet,next.planned)){writes[next.planned]=tomorrow_();}}
 
 // Repeating call tracker (Lead): log each call; Next Call Date bumps the call count; Enquiry Received = Yes or Next Action = Cancel closes it.
-if(stage.tracker&&!create){const t=stage.tracker,val=col=>String(writes[col]??current[col-1]??'').trim().toLowerCase();if(!current[t.after-1])throw Error('Complete Update Details first');if(String(current[t.enquiry-1]).trim().toLowerCase()==='yes'||String(current[t.action-1]).trim().toLowerCase()==='cancel')throw Error('Call tracking already closed for this lead');const closing=val(t.enquiry)==='yes'||val(t.action)==='cancel';if(val(t.enquiry)==='yes'&&!['crr','nbd'].includes(val(t.type)))throw Error('Choose Enquiry Type (CRR or NBD)');if(!closing&&!String(writes[t.next]??'').trim())throw Error('Enter Next Call Date');if(/^\d{4}-\d{2}-\d{2}$/.test(String(writes[t.next]||'')))writes[t.next]=new Date(writes[t.next]+'T10:00:00+05:30');if(writes[t.next])writes[t.freq]=(Number(current[t.freq-1])||0)+1;}
+if(stage.tracker&&!create){const t=stage.tracker,val=col=>String(writes[col]??current[col-1]??'').trim().toLowerCase();if(!current[t.after-1])throw Error('Complete Update Details first');if(String(current[t.enquiry-1]).trim().toLowerCase()==='yes'||String(current[t.action-1]).trim().toLowerCase()==='cancel')throw Error('Call tracking already closed for this lead');const closing=val(t.enquiry)==='yes'||val(t.action)==='cancel';if(val(t.enquiry)==='yes'&&!['crr','nbd'].includes(val(t.type)))throw Error('Choose Enquiry Type (CRR or NBD)');if(closing){if(current[t.next-1])writes[t.next]='';else delete writes[t.next];}
+else{
+ const next=String(fields[t.next]??'').trim();
+ const sameDate=next&&next===current[t.next-1]&&raw[t.next-1] instanceof Date;
+ const date=sameDate?raw[t.next-1]:/^\d{4}-\d{2}-\d{2}$/.test(next)?new Date(next+'T10:00:00+05:30'):null;
+ if(!date||isNaN(date)||(!sameDate&&Utilities.formatDate(date,CFG.tz,'yyyy-MM-dd')!==next))throw Error('Enter a valid Next Call Date');
+ if(!sameDate)writes[t.next]=date;
+ writes[t.freq]=(Number(current[t.freq-1])||0)+1;
+}}
 // Change history (Customer KYC): every update writes "#N | date | user | Field: old -> new" into the next empty History column.
 // When all History columns are full, the oldest entry is dropped and the rest move left, so the latest changes are always kept; #N keeps the total count.
 if(!create&&c.history){const hist=c.history;Object.keys(writes).forEach(k=>{if(hist.includes(Number(k)))delete writes[k];});const changed=Object.keys(writes).map(Number).filter(k=>stage.fields.includes(k));
