@@ -26,11 +26,11 @@ function demo(name){
 }
 // Lists: the same sheet asked twice at once (page load: sidebar counts + dashboard) is fetched once; a result is reused for 10 seconds. Any save clears it.
 const LIST_CACHE=new Map();
-export function call(name,arg){
+export function call(name,arg,{fresh=false}={}){
   if(name==='originalSave')LIST_CACHE.clear();
   if(name!=='originalList')return rawCall(name,arg);
   const k=arg&&arg.sheet,hit=LIST_CACHE.get(k);
-  if(hit&&Date.now()-hit.t<10000)return hit.p;
+  if(!fresh&&hit&&Date.now()-hit.t<10000)return hit.p;
   const p=rawCall(name,arg);LIST_CACHE.set(k,{p,t:Date.now()});p.catch(()=>LIST_CACHE.delete(k));return p;
 }
 async function rawCall(name,arg){
