@@ -15,7 +15,7 @@ function doPost(e){try{
  if(p&&p.object==='whatsapp_business_account'){try{waWebhook_(p);}catch(x){console.log('WhatsApp webhook failed: '+x.message);}return jsonApi_({ok:true});} // button replies from salesmen
  const open={authStatus,login,setupFirstAdmin,googleLogin,visitFormGet,visitFormSubmit};
  if(Object.prototype.hasOwnProperty.call(open,p.action))return jsonApi_({ok:true,data:open[p.action](p.payload)});
- const actions={me,originalHealth,originalList,originalSave,uploadFile,masterData,usersList,userSave,callHistory,aiAsk,waVisit,waFieldVisit,checklistData,masterAdd,dashTargets,dashTargetSave};
+ const actions={me,originalHealth,originalList,originalSave,uploadFile,masterData,usersList,userSave,callHistory,aiAsk,waVisit,waFieldVisit,checklistData,masterAdd,dashTargets,dashTargetSave,o2cWeekly};
  if(!Object.prototype.hasOwnProperty.call(actions,p.action))throw Error('Unknown API action');
  ME_=session_(p.token);
  if((p.action==='usersList'||p.action==='userSave')&&ME_.role!=='Admin')throw Error('Admin access required');
@@ -173,10 +173,24 @@ const VISIT_={sheet:'Customer Visit',ts:1,id:2,party:3,person:4,planned:5,actual
 // Accepts a real date cell, or text like 2.11.26 / 02-11-2026 / 02/11/2026 (day first), or ISO.
 function parseDayFirst_(raw,disp){if(raw instanceof Date&&!isNaN(raw))return raw;const s=String(disp||raw||'').trim();if(!s)return null;const m=s.match(/^([0-9]{1,2})[.\/-]([0-9]{1,2})[.\/-]([0-9]{2,4})$/);if(m){let y=Number(m[3]);if(y<100)y+=2000;const d=new Date(y,Number(m[2])-1,Number(m[1]),10,0,0);return d.getMonth()===Number(m[2])-1?d:null;}const t=Date.parse(s);return isNaN(t)?null:new Date(t);}
 const sameParty_=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCase();
+function kycDueDate_(last,freq){
+ if(!Number.isInteger(freq)||freq<=0)return null;
+ let day;
+ if(last instanceof Date&&!isNaN(last))day=Utilities.formatDate(last,CFG.tz,'yyyy-MM-dd');
+ else{
+  const text=String(last||'').trim(),us=text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  day=us?us[3]+'-'+us[1].padStart(2,'0')+'-'+us[2].padStart(2,'0'):text;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return null;
+ }
+ const date=new Date(day+'T10:00:00+05:30');
+ if(isNaN(date)||Utilities.formatDate(date,CFG.tz,'yyyy-MM-dd')!==day)return null;
+ const due=new Date(date.getTime()+freq*86400000);
+ return isNaN(due)?null:due;
+}
 // Create or update the open visit for one KYC row (values = display row, raw = raw row).
-function scheduleVisit_(values,raw){const freq=Number(String(values[KYC_.freq-1]).trim()),last=parseDayFirst_(raw[KYC_.last-1],values[KYC_.last-1]),party=String(values[KYC_.party-1]).trim();
- if(!party||(!VR_NEXT_&&(!last||!(freq>0))))return null;
- const next=VR_NEXT_||new Date(last.getTime()+freq*86400000); // report Next Visit Date wins over the KYC frequency
+function scheduleVisit_(values,raw){const party=String(values[KYC_.party-1]).trim();
+ const next=VR_NEXT_||kycDueDate_(raw[KYC_.last-1],Number(values[KYC_.freq-1])); // report Next Visit Date wins over the KYC frequency
+ if(!party||!next)return null;
  const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),lastRow=s.getLastRow();
  if(lastRow>c.header){const v=s.getRange(c.header+1,1,lastRow-c.header,c.width).getDisplayValues(),f=s.getRange(c.header+1,VISIT_.planned,lastRow-c.header,1).getFormulas();
   for(let i=0;i<v.length;i++){if(v[i][VISIT_.id-1]&&sameParty_(v[i][VISIT_.party-1],party)&&!v[i][VISIT_.actual-1]){ // open visit already there -> just keep its date in sync
@@ -429,6 +443,12 @@ function o2cBills_(f,limit){const rows=o2cGet_(O2C_T.dispatch,['id','Bill Number
   top.forEach(b=>{const r=rec[b.bill_no+'|'+b.do_no];if(r){b.material_received=r['Material Received Date']||'';b.grn=r['Grn Number']||'';if(o2cNum_(r['Total Bill Amount']))b.bill_amount_entered=o2cNum_(r['Total Bill Amount']);}});}catch(e){}}
  const qtyU={};list.forEach(b=>Object.keys(b.qty_by_unit).forEach(u=>{qtyU[u]=o2cRound_((qtyU[u]||0)+b.qty_by_unit[u]);}));list.forEach(b=>delete b.qty_by_unit);
  return {bills_count:list.length,total_qty_by_unit:qtyU,total_value_basic:o2cRound_(list.reduce((s,b)=>s+b.value,0)),value_note:'value = billed (dispatched) qty x order rate, basic value before GST / freight',bills:top.map(o2cRow_)};}
+// Reports tab: purchase-order lines booked in Order to Collection since a date (default: last 400 days, newest 3000 lines). READ ONLY.
+// Needs the "Order to Collection" module (admins always) and the Supabase Script Properties above. Returns plain rows; the browser groups them by DO number.
+function o2cWeekly(p){if(!canSheet_(O2C_MODULE))throw Error('You do not have access to Order to Collection');
+ const from=o2cDay_(p&&p.from)||Utilities.formatDate(new Date(Date.now()-400*864e5),CFG.tz,'yyyy-MM-dd');
+ const rows=o2cGet_(O2C_T.orders,['Timestamp','DO-Delivery Order No.','PARTY PO NO (As Per Po Exact)','Party Names','Product Name','Quantity','Rate Of Material','Type Of Measurement','Total PO Basic Value','Firm Name','Marketing Mangager Name','Delivered','Pending Qty','Cancelled Qty','order_cancelled_at'],[['Timestamp','gte.'+from+'T00:00:00']],'Timestamp',3000);
+ return {from,rows:rows.map(r=>({ts:r.Timestamp,do:r['DO-Delivery Order No.'],po:r['PARTY PO NO (As Per Po Exact)'],party:r['Party Names'],product:r['Product Name'],qty:r.Quantity,rate:r['Rate Of Material'],unit:r['Type Of Measurement'],value:r['Total PO Basic Value'],firm:r['Firm Name'],manager:r['Marketing Mangager Name'],delivered:r.Delivered,pending:r['Pending Qty'],cancelledQty:r['Cancelled Qty'],cancelled:r.order_cancelled_at?1:0}))};}
 function o2cTool_(name,a){if(!canSheet_(O2C_MODULE))return {error:'This user has no access to Order to Collection'};if(name==='o2c_process')return o2cProcess_(a);const lim=(x,d,m)=>Math.max(1,Math.min(m,Number(x)||d));
  const party=o2cTxt_(a.party),dn=o2cTxt_(a.do_no).toUpperCase();
  if(name==='o2c_orders'){const f=[];if(party)f.push(['Party Names','ilike.*'+party+'*']);if(dn)f.push(['DO-Delivery Order No.','eq.'+dn]);
@@ -661,17 +681,48 @@ function waNewVisit_(row){if(!waReady_()||!waOn_('NEW_VISIT_MESSAGE'))return;try
  const d=raw[VISIT_.planned-1] instanceof Date?raw[VISIT_.planned-1]:parseDayFirst_(raw[VISIT_.planned-1],v[VISIT_.planned-1]),day=d?Utilities.formatDate(d,CFG.tz,'yyyyMMdd'):'';
  if(day&&day>Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd'))return; // future visit -> reminder on that day
  waVisitSend_(v,raw,'New');}catch(e){console.log('WhatsApp new-visit message failed: '+e.message);}}
+/** Materialize due KYC visits so sheet edits and existing KYC rows feed the daily reminder. */
+function syncDueKycVisits_(visits,today){
+ const k=DIRECT_SCHEMA[KYC_.sheet],kyc=direct_sheet_(KYC_.sheet),last=kyc.getLastRow();
+ if(last<=k.header)return 0;
+ const rows=kyc.getRange(k.header+1,1,last-k.header,10).getValues();
+ const c=DIRECT_SCHEMA[VISIT_.sheet],lock=LockService.getScriptLock();
+ lock.waitLock(30000);
+ try{
+  const end=visits.getLastRow();
+  const existing=end>c.header?visits.getRange(c.header+1,1,end-c.header,VISIT_.actual).getValues():[];
+  const open=new Set(existing.filter(r=>r[VISIT_.id-1]&&!r[VISIT_.actual-1]).map(r=>aiLc_(r[VISIT_.party-1])));
+  let seq=direct_maxSeq_(visits,c);
+  const due=[];
+  rows.forEach(r=>{
+   const party=String(r[KYC_.party-1]||'').trim(),key=aiLc_(party),person=String(r[KYC_.person-1]||'').trim();
+   if(!r[KYC_.id-1]||!party||!person||open.has(key)||aiLc_(r[7])==='inactive')return;
+   const next=kycDueDate_(r[KYC_.last-1],Number(r[KYC_.freq-1]));
+   if(!next||Utilities.formatDate(next,CFG.tz,'yyyyMMdd')>today)return;
+   open.add(key);
+   due.push([new Date(),c.seq+'-'+String(++seq).padStart(c.seqPad||0,'0'),party,person,next]);
+  });
+  if(!due.length)return 0;
+  const first=Math.max(c.header+1,end+1),needed=first+due.length-1-visits.getMaxRows();
+  if(needed>0)visits.insertRowsAfter(visits.getMaxRows(),needed);
+  visits.getRange(first,1,due.length,5).setValues(due);
+  [VISIT_.ts,VISIT_.planned].forEach(col=>visits.getRange(first,col,due.length,1).setNumberFormat('MM/dd/yyyy HH:mm:ss'));
+  SpreadsheetApp.flush();
+  return due.length;
+ }finally{lock.releaseLock();}
+}
 /** Daily (time trigger): visits due today + overdue visits that are not done yet. Also runnable from the editor. */
 function sendVisitReminders(){if(!waReady_()){const m='WhatsApp not set up (WA_TOKEN, WA_PHONE_ID, WA_TEMPLATE in the "'+WA_SETUP_SHEET+'" sheet)';console.log(m);return m;}
  if(!waOn_('DAILY_REMINDERS')){const m='Daily reminders are switched off (DAILY_REMINDERS = No)';console.log(m);return m;}
- const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),last=s.getLastRow();if(last<=c.header)return 'No visits';
- const rg=s.getRange(c.header+1,1,last-c.header,c.width),v=rg.getDisplayValues(),raw=rg.getValues(),book=waBook_();
- const today=Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd');let sent=0,fail=0,skip=0;
+ const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),today=Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd');
+ const synced=syncDueKycVisits_(s,today),last=s.getLastRow(),book=waBook_();
+ const rg=last>c.header?s.getRange(c.header+1,1,last-c.header,c.width):null,v=rg?rg.getDisplayValues():[],raw=rg?rg.getValues():[];
+ let sent=0,fail=0,skip=0;
  v.forEach((x,i)=>{if(!x[VISIT_.id-1]||x[VISIT_.actual-1])return;const d=raw[i][VISIT_.planned-1] instanceof Date?raw[i][VISIT_.planned-1]:parseDayFirst_(raw[i][VISIT_.planned-1],x[VISIT_.planned-1]);if(!d)return;
   const k=Utilities.formatDate(d,CFG.tz,'yyyyMMdd');const type=k===today?'Today':k<today?'Overdue':null;if(!type)return;
   if(waSentToday_(x[VISIT_.id-1],type)){skip++;return;}const res=waVisitSend_(x,raw[i],type,book);if(res.ok)sent++;else fail++;});
  let fv='';try{fv=fvReminders_(book,today);}catch(e){fv=' | field visits failed: '+e.message;}
- const msg='Visit reminders - sent: '+sent+', failed / no number: '+fail+', already sent today: '+skip+fv;console.log(msg);return msg;}
+ const msg='Visit reminders - KYC visits scheduled: '+synced+', sent: '+sent+', failed / no number: '+fail+', already sent today: '+skip+fv;console.log(msg);return msg;}
 /** Run once from the editor: daily reminders at about 9 AM (removes an older copy of the trigger first). */
 function installVisitReminders(){ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='sendVisitReminders').forEach(t=>ScriptApp.deleteTrigger(t));
  let hr=parseInt(waGet_('REMINDER_HOUR'),10);if(!(hr>=0&&hr<=23))hr=9;

@@ -1,8 +1,9 @@
 import {defineConfig,loadEnv} from 'vite';
-const ACTIONS=['authStatus','me','login','googleLogin','visitFormGet','visitFormSubmit','setupFirstAdmin','originalHealth','originalList','originalSave','uploadFile','masterData','usersList','userSave','callHistory','aiAsk','waVisit','waFieldVisit','dashTargets','dashTargetSave','checklistData','masterAdd'];
+const ACTIONS=['authStatus','me','login','googleLogin','visitFormGet','visitFormSubmit','setupFirstAdmin','originalHealth','originalList','originalSave','uploadFile','masterData','usersList','userSave','callHistory','aiAsk','waVisit','waFieldVisit','dashTargets','dashTargetSave','checklistData','masterAdd','o2cWeekly'];
 export default defineConfig(({mode})=>{
- const env=loadEnv(mode,process.cwd(),'');
- return {server:{host:true,port:5173,strictPort:true},plugins:[{name:'gas-proxy',configureServer(server){
+ const envDir=process.cwd()+'/src'; // .env / .env.local live in src/
+ const env=loadEnv(mode,envDir,'');
+ return {envDir,server:{host:true,port:5173,strictPort:true},plugins:[{name:'gas-proxy',configureServer(server){
   server.middlewares.use('/api',async(req,res)=>{
    res.setHeader('Content-Type','application/json');
    try{

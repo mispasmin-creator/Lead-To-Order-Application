@@ -4,7 +4,7 @@ import schema from '../originalSchema.json';
 import {Icon} from './Icon.jsx';
 
 // Modules a user can be given access to: Dashboard + the 12 sheets.
-const MODULES=['Dashboard','AI Assistant','Order to Collection','Checklist & Delegation',...Object.keys(schema).filter(n=>!schema[n].parent)]; // Campaign includes its inspection/follow-up parts
+const MODULES=['Dashboard','AI Assistant','Order to Collection','Checklist & Delegation','Reports',...Object.keys(schema).filter(n=>!schema[n].parent)]; // Campaign includes its inspection/follow-up parts
 const blank={isNew:true,username:'',name:'',email:'',password:'',role:'User',modules:['Dashboard'],firms:[],active:true};
 const splitList=x=>String(x||'').split(',').map(v=>v.trim()).filter(Boolean);
 const DEFAULT_FIRMS=['Pmmpl','Purab','Rkl']; // shown even before the backend sends the firm list
