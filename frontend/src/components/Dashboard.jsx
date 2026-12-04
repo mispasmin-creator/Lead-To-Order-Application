@@ -15,7 +15,7 @@ const today0=()=>{const d=new Date();d.setHours(0,0,0,0);return d.getTime()};
 const overdue=(r,s)=>pending(r,s)&&(s.tracker?Date.parse(r.values[s.tracker.next-1])<today0():Boolean(r.planned?.[s.planned])&&Date.parse(r.planned[s.planned])<today0());
 const LABEL={Lead:'Leads','Crr':'CRR enquiries','Nbd Enquiry':'NBD enquiries','Offer Fms':'Offers','Nbd Call Tracker':'Calls','Customer Kyc':'Customers (KYC)','Customer Visit':'Marketing visits',Campaign:'Campaigns','Shutdown Inspection':'Shutdown inspections','Running Kiln Inspection':'Kiln inspections','Followup for Shutdown':'Shutdown follow-ups','Order Not Received':'Lost orders','Complaint Tracker':'Complaints','Field Visit':'Field visits'};
 const ICON={Lead:'user','Crr':'doc','Nbd Enquiry':'mail','Offer Fms':'tag','Nbd Call Tracker':'phone','Customer Kyc':'id','Customer Visit':'truck',Campaign:'flame','Shutdown Inspection':'search','Running Kiln Inspection':'factory','Followup for Shutdown':'clock','Order Not Received':'alert','Complaint Tracker':'chat','Field Visit':'pin'};
-const partyOf=cfg=>{const i=cfg.headers.findIndex(h=>/party name|name of (the )?company|party names/i.test(h||''));return i<0?null:i+1};
+const partyOf=cfg=>{const i=cfg.headers.findIndex(h=>/party name|name of (the )?company|party names|customer name/i.test(h||''));return i<0?null:i+1};
 // due time of a pending step (tracker = next call date, else planned date)
 const dueAt=(r,s)=>{const t=s.tracker?Date.parse(r.values[s.tracker.next-1]):Date.parse(r.planned?.[s.planned]||r.values[s.planned-1]);return isNaN(t)?null:t};
 export function Dashboard({goTo,only,userName,onData,user,onLogout}){
