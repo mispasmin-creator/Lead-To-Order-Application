@@ -7,7 +7,7 @@ const demoMessage='Server not connected yet - saving is disabled.';
 // ---- session (token + user) kept in localStorage ----
 const KEY='sg_session';
 export function getSession(){try{return JSON.parse(localStorage.getItem(KEY))||null}catch{return null}}
-export function setSession(s){if(s)localStorage.setItem(KEY,JSON.stringify(s));else localStorage.removeItem(KEY)}
+export function setSession(s){if(!s||s.user?.username!==getSession()?.user?.username){LAST.clear();LIST_CACHE.clear()}if(s)localStorage.setItem(KEY,JSON.stringify(s));else localStorage.removeItem(KEY)}
 let onLogout=()=>{};
 export function onSessionEnd(fn){onLogout=fn}
 
@@ -26,12 +26,16 @@ function demo(name){
 }
 // Lists: the same sheet asked twice at once (page load: sidebar counts + dashboard) is fetched once; a result is reused for 10 seconds. Any save clears it.
 const LIST_CACHE=new Map();
+// Last list received per sheet (memory only): a page shows it at once while the fresh one is loading. 'stale' marks it as not yet confirmed.
+const LAST=new Map();
+export function lastList(sheet){const d=LAST.get(sheet);return d?{...d,stale:true}:null}
 export function call(name,arg,{fresh=false}={}){
   if(name==='originalSave')LIST_CACHE.clear();
   if(name!=='originalList')return rawCall(name,arg);
   const k=arg&&arg.sheet,hit=LIST_CACHE.get(k);
   if(!fresh&&hit&&Date.now()-hit.t<10000)return hit.p;
-  const p=rawCall(name,arg);LIST_CACHE.set(k,{p,t:Date.now()});p.catch(()=>LIST_CACHE.delete(k));return p;
+  const user=getSession()?.user?.username;
+  const p=rawCall(name,arg).then(d=>{if(d&&getSession()?.user?.username===user)LAST.set(k,d);return d});LIST_CACHE.set(k,{p,t:Date.now()});p.catch(()=>LIST_CACHE.delete(k));return p;
 }
 async function rawCall(name,arg){
   let res,result;

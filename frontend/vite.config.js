@@ -1,5 +1,5 @@
 import {defineConfig,loadEnv} from 'vite';
-const ACTIONS=['authStatus','me','login','googleLogin','visitFormGet','visitFormSubmit','setupFirstAdmin','originalHealth','originalList','originalSave','uploadFile','masterData','usersList','userSave','callHistory','aiAsk','waVisit','waFieldVisit','dashTargets','dashTargetSave','checklistData','masterAdd','o2cWeekly'];
+const ACTIONS=['authStatus','me','login','googleLogin','visitFormGet','visitFormSubmit','setupFirstAdmin','originalHealth','originalList','originalSave','uploadFile','masterData','usersList','userSave','callHistory','aiAsk','waVisit','waFieldVisit','checklistData','masterAdd','o2cWeekly','offerMails'];
 export default defineConfig(({mode})=>{
  const envDir=process.cwd()+'/src'; // .env / .env.local live in src/
  const env=loadEnv(mode,envDir,'');
