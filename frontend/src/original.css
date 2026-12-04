@@ -930,3 +930,50 @@ section.ai-page.ai-noside{grid-template-columns:minmax(0,1fr)}
 .dash .m-table td i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
 .original-layout .dash button.m-link{border:0;background:transparent;padding:6px 0;font-size:12.5px;font-weight:700;color:#15803d}
 @media(max-width:640px){.dash .m-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* New NBD Enquiry form: wide sectioned layout, app green theme */
+.original-layout .overlay form.modal.nbdform{background:#f9fafb!important;border:1px solid var(--line)!important;padding:0 18px!important;box-shadow:0 24px 60px #11182733!important}
+@media(min-width:761px){.original-layout .overlay form.modal.nbdform{width:min(1180px,100%)!important;max-height:94vh!important}}
+.original-layout .overlay form.modal.nbdform .formhead{margin:0 -18px 12px;padding:14px 22px!important;background:#fff!important;border-bottom:1px solid var(--line)!important;z-index:30}
+.original-layout .overlay form.modal.nbdform .formhead h2{color:#111827!important;font-size:19px}
+.original-layout .overlay form.modal.nbdform .formhead .x{background:#fff!important;border-color:var(--line)!important;color:#374151!important}
+.original-layout .overlay form.modal.nbdform .nbody{display:flex;flex-direction:column;gap:12px}
+.original-layout .overlay form.modal.nbdform .nsec{--c:var(--g-600);--bg:var(--g-50);background:#fff;border:1px solid var(--line);border-top:3px solid var(--c);border-radius:12px;padding:10px 14px 12px;box-shadow:0 1px 3px #0000000d}
+.original-layout .overlay form.modal.nbdform .nsec>header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.original-layout .overlay form.modal.nbdform .nsec h3,.original-layout .overlay form.modal.nbdform .nsec summary{margin:0;font-size:14px;font-weight:bold;color:#166534}
+.original-layout .overlay form.modal.nbdform .nsec summary{cursor:pointer}
+.original-layout .overlay form.modal.nbdform .nsec summary small{font-weight:normal;color:#6b7280;margin-left:6px}
+.original-layout .overlay form.modal.nbdform .nsec[open] summary{margin-bottom:8px}
+.original-layout .overlay form.modal.nbdform .ngrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px 14px;align-items:start}
+.original-layout .overlay form.modal.nbdform label{display:block;margin:0!important;min-width:0;font-size:12px;font-weight:600;color:#374151!important}
+.original-layout .overlay form.modal.nbdform input,.original-layout .overlay form.modal.nbdform select,.original-layout .overlay form.modal.nbdform .combo-btn{width:100%;height:36px;margin:3px 0 0!important;padding:6px 10px!important;font-size:13px;font-weight:normal;border:1px solid var(--line)!important;border-radius:8px!important;background:#fff!important;color:#111827}
+.original-layout .overlay form.modal.nbdform .combo{margin-top:0}
+.original-layout .overlay form.modal.nbdform .combo-btn{white-space:nowrap;overflow:hidden}
+.original-layout .overlay form.modal.nbdform input:focus,.original-layout .overlay form.modal.nbdform select:focus,.original-layout .overlay form.modal.nbdform .combo-btn:focus{outline:3px solid var(--g-100)!important;border-color:var(--g-500)!important;background:#fff!important}
+.original-layout .overlay form.modal.nbdform .combo-req{height:1px!important;width:1px;padding:0!important}
+.original-layout .overlay form.modal.nbdform .combo-pop input{margin:0 0 6px!important}
+.original-layout .overlay form.modal.nbdform .filebox{margin:3px 0 0;padding:3px 8px;gap:3px;background:var(--bg)!important;border-color:var(--g-100)!important}
+.original-layout .overlay form.modal.nbdform .filebox input{height:28px;margin:0!important;padding:2px 6px!important;font-size:12px}
+.original-layout .overlay form.modal.nbdform .filebox input[type=file]{border:0!important;background:transparent!important;padding:2px 0!important}
+.original-layout .overlay form.modal.nbdform .pcount{display:flex;align-items:center;gap:8px;margin-left:auto!important;color:#374151!important}
+.original-layout .overlay form.modal.nbdform .pcount input{width:90px;margin:0!important}
+.original-layout .overlay form.modal.nbdform .addp{background:var(--g-600);border:0;color:#fff;font-weight:bold;font-size:12px;padding:9px 14px;border-radius:8px}
+.original-layout .overlay form.modal.nbdform .addp:hover:not(:disabled){background:var(--g-700)}
+.original-layout .overlay form.modal.nbdform .prodlist{display:flex;flex-direction:column;gap:6px}
+.original-layout .overlay form.modal.nbdform .prodrow{display:grid;grid-template-columns:28px minmax(0,3fr) minmax(0,1fr) minmax(0,1fr) 36px;gap:10px;align-items:end;background:var(--bg);border-radius:10px;padding:7px 10px 8px}
+.original-layout .overlay form.modal.nbdform .pno{display:grid;place-items:center;width:28px;height:28px;margin-bottom:4px;border-radius:50%;background:var(--g-600);color:#fff;font-size:12px;font-weight:bold}
+.original-layout .overlay form.modal.nbdform .delp{display:grid;place-items:center;width:36px;height:36px;padding:0;border-radius:8px;border:1px solid #fecaca;background:#fff;color:#dc2626}
+.original-layout .overlay form.modal.nbdform .delp:hover:not(:disabled){background:#fee2e2}
+.original-layout .overlay form.modal.nbdform .nfoot{position:sticky;bottom:0;z-index:25;display:flex;justify-content:flex-end;align-items:center;gap:10px;margin:12px -18px 0;padding:11px 22px;background:#fff;border-top:1px solid var(--line)}
+.original-layout .overlay form.modal.nbdform .nerr{margin-right:auto;color:#b91c1c;font-size:13px;font-weight:600}
+.original-layout .overlay form.modal.nbdform .ncancel{background:#fff;border:1px solid var(--line);color:#374151;padding:10px 20px;border-radius:9px}
+.original-layout .overlay form.modal.nbdform .nsubmit{background:var(--g-600);border:0;color:#fff;font-weight:bold;padding:11px 28px;border-radius:9px;box-shadow:0 2px 6px #16a34a33}
+.original-layout .overlay form.modal.nbdform .nsubmit:hover:not(:disabled){background:var(--g-700)}
+@media(max-width:1000px){.original-layout .overlay form.modal.nbdform .ngrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.original-layout .overlay form.modal.nbdform{padding:0 14px!important}.original-layout .overlay form.modal.nbdform .formhead{margin:0 -14px 10px}.original-layout .overlay form.modal.nbdform .nfoot{margin:12px -14px 0}.original-layout .overlay form.modal.nbdform .ngrid{grid-template-columns:repeat(2,minmax(0,1fr))}.original-layout .overlay form.modal.nbdform input,.original-layout .overlay form.modal.nbdform select,.original-layout .overlay form.modal.nbdform .combo-btn{height:40px}.original-layout .overlay form.modal.nbdform .prodrow{grid-template-columns:28px minmax(0,1fr) minmax(0,1fr) 36px}.original-layout .overlay form.modal.nbdform .prodrow>:nth-child(2){grid-column:2/-1}.original-layout .overlay form.modal.nbdform .pcount{margin-left:0!important}}
+.original-layout .overlay form.modal.nbdform .combo-pop{z-index:28}
+.original-layout .overlay form.modal.nbdform .combo-pop ul{max-height:190px}
+.original-layout .overlay form.modal.nbdform .nsec{width:100%!important;max-width:none!important;margin:0!important;padding:9px 14px 11px!important}
+.original-layout .overlay form.modal.nbdform .nsec>header{display:flex!important;justify-content:flex-start!important;margin:0 0 7px!important;padding:0!important;border:0!important;background:none!important;min-height:0!important;height:auto!important;position:static!important}
+.original-layout .overlay form.modal.nbdform .nbody{padding:0}
+@media(max-width:760px){.original-layout .overlay form.modal.nbdform .prodrow>:nth-child(3){grid-column:2}.original-layout .overlay form.modal.nbdform .prodrow>:nth-child(4){grid-column:3}.original-layout .overlay form.modal.nbdform .prodrow>.delp{grid-column:4}}
+.original-layout .overlay form.modal.nbdform .nsec summary{background:none!important;border:0!important;padding:2px 0!important;margin-top:0}
