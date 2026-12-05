@@ -8,7 +8,7 @@ function jsonApi_(data){return ContentService.createTextOutput(JSON.stringify(da
 function doGet(e){const q=(e&&e.parameter)||{};
  if(q['hub.mode']==='subscribe')return ContentService.createTextOutput(q['hub.verify_token']===waVerify_()?String(q['hub.challenge']||''):'forbidden'); // Meta webhook verification
  if(q.visit){try{return vfHtml_(q);}catch(x){console.log('Visit form page failed: '+x.message);return ContentService.createTextOutput('Visit form error: '+x.message);}} // visit report HTML form (link from WhatsApp step 3)
- return jsonApi_({ok:true,message:'Sales Growth JSON API',version:10});} // 10 = firm access
+ return jsonApi_({ok:true,message:'Sales Growth JSON API',version:11});} // 11 = Offer FMS products / qty
 let ME_=null; // logged-in user for the current request
 function doPost(e){try{
  const p=JSON.parse(e.postData.contents);
@@ -192,7 +192,12 @@ const top=topFormulas_(p.sheet,s);Object.keys(writes).forEach(k=>{if(fx_(p.sheet
  if(create&&c.seq)CacheService.getScriptCache().put('req:'+p.requestId,JSON.stringify(result),3600);return result;}
 
 function originalHealth(){const enabled=true;return Object.keys(DIRECT_SCHEMA).map(n=>{try{const c=DIRECT_SCHEMA[n],sh=direct_sheet_(n);return {name:n,ok:true,writesEnabled:enabled,headers:sh.getRange(c.header,1,1,c.width).getDisplayValues()[0]};}catch(e){return {name:n,ok:false,error:e.message,writesEnabled:enabled};}});}
-function originalList(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');const r=listRows_(p.sheet);if(myFirms_())r.rows=r.rows.filter(x=>firmOk_(p.sheet,x.values));if(p.sheet==='Lead'){leadCalls_(r.rows);leadVisits_(r.rows);}if(p.sheet==='Nbd Enquiry')openVisits_(r.rows,'Nbd Enquiry',1,8);return r;}
+function originalList(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');const r=listRows_(p.sheet);if(myFirms_())r.rows=r.rows.filter(x=>firmOk_(p.sheet,x.values));if(p.sheet==='Lead'){leadCalls_(r.rows);leadVisits_(r.rows);}if(p.sheet==='Nbd Enquiry')openVisits_(r.rows,'Nbd Enquiry',1,8);if(p.sheet==='Offer Fms')offerItems_(r.rows);return r;}
+// adds row.items (products + qty of the enquiry) to the Offer FMS rows the app shows: NBD Enquiry first, else CRR. The enquiry no. AND the party must match. Read only.
+function offerItems_(rows){const found={},list=x=>String(x||'').split(',').map(y=>y.trim()),add=(id,party,items)=>{const k=aiLc_(id);if(k&&items.length)(found[k]||(found[k]=[])).push({party,items});};
+ try{direct_list_('Nbd Enquiry').rows.forEach(r=>{const v=r.values,q=list(v[22]),u=list(v[23]);add(v[1],v[8],list(v[21]).map((n,i)=>({name:n,qty:q[i]||'',uom:u[i]||''})).filter(x=>x.name));});}catch(e){console.log('Offer products (NBD) failed: '+e.message);}
+ try{direct_list_('Crr').rows.forEach(r=>{const v=r.values,name=String(v[4]||'').trim();add(v[1],v[3],name?[{name,qty:String(v[5]||'').trim(),uom:''}]:[]);});}catch(e){console.log('Offer products (CRR) failed: '+e.message);}
+ rows.forEach(x=>{const hit=(found[aiLc_(x.values[1])]||[]).find(f=>sameParty_(f.party,x.values[3])||sameCompany_(f.party,x.values[3]));if(hit)x.items=hit.items;});}
 // firm check before saving: the existing record and a new / changed firm value must both be one of the user's firms
 function firmGuard_(p){const l=myFirms_(),c=DIRECT_SCHEMA[p.sheet];if(!l||!c.firmColumn)return;if(p.row){const s=direct_sheet_(p.sheet),row=Number(p.row);if(Number.isInteger(row)&&row>c.header&&row<=s.getLastRow()){const v=s.getRange(row,1,1,c.width).getDisplayValues()[0];if(v[c.id-1]&&!firmOk_(p.sheet,v))throw Error('You do not have access to this firm');}}const nf=p.fields&&p.fields[c.firmColumn];if(nf!==undefined&&String(nf).trim()&&!l.includes(String(nf).trim().toLowerCase()))throw Error('You can only use your firm(s): '+ME_.firms);}
 function originalSave(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');firmGuard_(p);const lock=LockService.getScriptLock();lock.waitLock(30000);try{if(p.sheet===FV_.sheet)fvBeforeSave_(p);const res=direct_save_(p);if(!res.duplicate){visitAfterSave_(p,res);if(p.sheet===FV_.sheet){if(Number(p.stage)===0)fvToLeadSafe_(res.row,res);fvAfterSave_(p,res);}if(p.sheet==='Nbd Enquiry'&&Number(p.stage)===1)nbdAfterCall_(p,res);if(p.sheet==='Campaign')campaignAfterSave_(p,res);if(p.sheet==='Complaint Tracker')complaintAfterSave_(p,res);fvFromStatus_(p,res);}return res;}finally{lock.releaseLock();}}
