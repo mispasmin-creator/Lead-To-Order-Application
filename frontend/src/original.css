@@ -977,3 +977,15 @@ section.ai-page.ai-noside{grid-template-columns:minmax(0,1fr)}
 .original-layout .overlay form.modal.nbdform .nbody{padding:0}
 @media(max-width:760px){.original-layout .overlay form.modal.nbdform .prodrow>:nth-child(3){grid-column:2}.original-layout .overlay form.modal.nbdform .prodrow>:nth-child(4){grid-column:3}.original-layout .overlay form.modal.nbdform .prodrow>.delp{grid-column:4}}
 .original-layout .overlay form.modal.nbdform .nsec summary{background:none!important;border:0!important;padding:2px 0!important;margin-top:0}
+
+/* Lead Call Tracker: Call History column */
+.original-layout .table td.leadhist{min-width:220px;max-width:300px;white-space:normal!important;line-height:1.35}
+.original-layout .leadhist .lh-top{font-weight:bold;font-size:12px}
+.original-layout .leadhist .lh-say{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:4px}
+
+/* Lead Call Tracker: planned field visit */
+.original-layout .callcards.five{grid-template-columns:repeat(5,minmax(0,1fr))}
+.original-layout .callcard.visit{background:#ecfdf5;border-color:#a7f3d0;color:#047857}.original-layout .callcard.visit b{background:#d1fae5}.original-layout .callcard.visit.on{border-color:#047857;box-shadow:0 0 0 1px #047857}
+.original-layout .table td.leadvisit{min-width:150px;line-height:1.45}.original-layout .leadvisit .lv-date{font-weight:bold}.original-layout .leadvisit .lv-sub{font-size:11.5px;color:#6b7280;margin-bottom:4px}
+@media(max-width:1000px){.original-layout .callcards.five{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:1100px){.original-layout .cards.followcards{grid-template-columns:repeat(5,minmax(0,1fr))}}

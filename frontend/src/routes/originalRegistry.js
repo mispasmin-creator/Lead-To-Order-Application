@@ -16,7 +16,6 @@ import OfferFmsStage3AccountsApproval from '../original-pages/OfferFms/Stage3Acc
 import OfferFmsStage4SalesApproval from '../original-pages/OfferFms/Stage4SalesApproval.jsx';
 import OfferFmsStage5TechnicalDiscussion from '../original-pages/OfferFms/Stage5TechnicalDiscussion.jsx';
 import OfferFmsStage6SendOfferLetter from '../original-pages/OfferFms/Stage6SendOfferLetter.jsx';
-import NbdCallTrackerStage1CallTracker from '../original-pages/NbdCallTracker/Stage1CallTracker.jsx';
 import CustomerKycStage1CustomerKyc from '../original-pages/CustomerKyc/Stage1CustomerKyc.jsx';
 import CustomerVisitStage1PlanVisit from '../original-pages/CustomerVisit/Stage1PlanVisit.jsx';
 import CustomerVisitStage2CustomerVisit from '../original-pages/CustomerVisit/Stage2CustomerVisit.jsx';
@@ -62,7 +61,6 @@ export const ORIGINAL_PAGES={
   "Offer Fms:3": OfferFmsStage4SalesApproval,
   "Offer Fms:4": OfferFmsStage5TechnicalDiscussion,
   "Offer Fms:5": OfferFmsStage6SendOfferLetter,
-  "Nbd Call Tracker:0": NbdCallTrackerStage1CallTracker,
   "Customer Kyc:0": CustomerKycStage1CustomerKyc,
   "Customer Visit:0": CustomerVisitStage1PlanVisit,
   "Customer Visit:1": CustomerVisitStage2CustomerVisit,

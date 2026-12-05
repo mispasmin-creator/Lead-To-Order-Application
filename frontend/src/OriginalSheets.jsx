@@ -5,7 +5,7 @@ import {ORIGINAL_PAGES} from './routes/originalRegistry.js';
 import {Icon} from './components/Icon.jsx';
 // Pending work per step (same rule as the stage pages): Planned filled + Actual empty, or an open call tracker.
 const lc=v=>String(v||'').trim().toLowerCase();
-const isPending=(r,s)=>s.tracker?Boolean(r.values[s.tracker.after-1])&&!(lc(r.values[s.tracker.enquiry-1])==='yes'||lc(r.values[s.tracker.action-1])==='cancel'):Boolean(s.actual&&r.values[s.planned-1]&&(s.call&&s.call.status?!(s.call.closeOn||['no','order received']).includes(String(r.values[s.call.status-1]||'').trim().toLowerCase()):!r.values[s.actual-1]));
+const isPending=(r,s)=>s.call&&s.call.status&&r.follow?r.follow.open:s.tracker?Boolean(r.values[s.tracker.after-1])&&!(lc(r.values[s.tracker.enquiry-1])==='yes'||lc(r.values[s.tracker.action-1])==='cancel'):Boolean(s.actual&&r.values[s.planned-1]&&(s.call&&s.call.status?!(s.call.closeOn||['no','order received']).includes(String(r.values[s.call.status-1]||'').trim().toLowerCase()):!r.values[s.actual-1]));
 const stageCounts=(n,rows)=>schema[n].stages.map(s=>(s.actual||s.tracker)?rows.filter(r=>isPending(r,s)).length:null);
 import {Dashboard} from './components/Dashboard.jsx';
 import {UserManagement} from './components/UserManagement.jsx';
