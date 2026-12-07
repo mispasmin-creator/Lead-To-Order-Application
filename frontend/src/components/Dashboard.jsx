@@ -6,6 +6,8 @@ import {Pipeline,TaskDonut,Ageing,DeptStack,LeadSources} from './DashCharts.jsx'
 import {RANGES,rangeStart,inRange,personCol} from './DashReports.jsx';
 import {call,lastList} from '../services/api.js';
 import {MailReport} from './MailReport.jsx';
+import {Scorecard,Coverage} from './DashTeam.jsx';
+import {makeCanon} from './WeeklyReport.jsx';
 import schema from '../originalSchema.json';
 const lc=(r,c)=>String(r.values[c-1]||'').trim().toLowerCase();const closedT=(r,t)=>lc(r,t.enquiry)==='yes'||lc(r,t.action)==='cancel';
 const pending=(r,s)=>s.call&&s.call.status&&r.follow?r.follow.open:s.tracker?Boolean(r.values[s.tracker.after-1])&&!closedT(r,s.tracker):Boolean(r.values[s.planned-1]&&(s.call&&s.call.status?!(s.call.closeOn||['no','order received']).includes(String(r.values[s.call.status-1]||'').trim().toLowerCase()):!r.values[s.actual-1]));
@@ -25,8 +27,12 @@ export function Dashboard({goTo,only,userName,onData,user,onLogout}){
  async function load(){setLoading(true);const names=NAMES;const res=await Promise.allSettled(names.map(n=>call('originalList',{sheet:n})));const d={},e={};res.forEach((r,i)=>{if(r.status==='fulfilled')d[names[i]]=r.value?.rows||[];else e[names[i]]=r.reason?.message||'Failed'});setData(d);setErrors(e);setLoading(false);if(onData)Object.keys(d).forEach(n=>onData(n,d[n]))}
  useEffect(()=>{load()},[]);
  const firms=useMemo(()=>Array.from(new Set(Object.entries(data).flatMap(([n,rows])=>schema[n].firmColumn?rows.map(r=>r.values[schema[n].firmColumn-1]):[]).filter(Boolean))).sort(),[data]);
- const persons=useMemo(()=>Array.from(new Set(NAMES.flatMap(n=>{const pc=personCol(schema[n]);return pc?(data[n]||[]).map(r=>String(r.values[pc-1]||'').trim()):[]}).filter(Boolean))).sort(),[data]);
- const keep=(n,r)=>{const cfg=schema[n];if(cfg.firmColumn&&firm!=='All firms'&&r.values[cfg.firmColumn-1]!==firm)return false;if(person!=='All sales persons'){const pc=personCol(cfg);if(!pc||String(r.values[pc-1]||'').trim()!==person)return false}return true};
+ const personOf=(n,r)=>{const pc=personCol(schema[n]);return pc?String(r.values[pc-1]||'').trim():''};
+ const canon=useMemo(()=>makeCanon(NAMES.flatMap(n=>(data[n]||[]).map(r=>personOf(n,r)))),[data]);
+ const persons=useMemo(()=>Array.from(new Set(NAMES.flatMap(n=>(data[n]||[]).map(r=>canon(personOf(n,r)))).filter(Boolean))).sort(),[data]);
+ const firmOk=(n,r)=>{const cfg=schema[n];return !cfg.firmColumn||firm==='All firms'||r.values[cfg.firmColumn-1]===firm};
+ const mine=(n,r)=>person==='All sales persons'||canon(personOf(n,r))===person;
+ const keep=(n,r)=>firmOk(n,r)&&mine(n,r);
  const rep=useMemo(()=>{const start=rangeStart(range);
   const sheets=[];let P=0,C=0,O=0,T=0;
   NAMES.forEach(n=>{
@@ -53,6 +59,8 @@ export function Dashboard({goTo,only,userName,onData,user,onLogout}){
   {k:'Due today',v:work.today.length,s:'To be done today',t:'b',ic:'flame',go:'today'},
   {k:'Overdue',v:O,s:pctOver+'% of pending',t:'r',ic:'alert',bar:P?O/P:0,go:'late'},
   {k:'Completed',v:C,s:pct+'% completion rate',t:'g',ic:'check',bar:pct/100}];
+ const team=useMemo(()=>{const start=rangeStart(range),rows={},ranged={};Object.keys(data).forEach(n=>{rows[n]=data[n].filter(r=>firmOk(n,r));ranged[n]=rows[n].filter(r=>inRange(schema[n],r,start))});return {rows,ranged,since:start}},[data,firm,range]);
+ const lateSteps=(n,r)=>schema[n].stages.filter(s=>(s.actual||s.tracker)&&overdue(r,s)).length;
  const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<17?'Good afternoon':'Good evening';
  const [list,setList]=useState('late');
  const items=work[list]||[];
@@ -63,6 +71,19 @@ export function Dashboard({goTo,only,userName,onData,user,onLogout}){
   {Object.keys(errors).length>0&&<div className="error" role="alert">Could not load: {Object.entries(errors).map(([n,m])=>n+' ('+m+')').join(', ')}</div>}
   <div className="d-kpis d-kpis5">{kpis.map(x=><article key={x.k} className={'k-'+x.t+(x.go?' k-click':'')} onClick={x.go?()=>setList(x.go):undefined} role={x.go?'button':undefined} tabIndex={x.go?0:undefined}>
    <div className="k-top"><span>{x.k}</span><i className="k-ic"><Icon name={x.ic} size={17}/></i></div><strong>{wait?'…':x.v}</strong><small>{x.s}</small>{x.bar!==undefined&&!wait&&<div className="k-bar"><div style={{width:Math.min(100,Math.round(x.bar*100))+'%'}}/></div>}</article>)}</div>
+
+   <h2 className="d-title">Today's work</h2>
+   <div className="d-card d-focus"><div className="d-fh"><div><h3>Today's focus</h3><p>Oldest pending work first · click a row to open the record</p></div>
+    <div className="d-seg"><button className={list==='late'?'on r':''} onClick={()=>setList('late')}>Overdue <b>{work.late.length}</b></button><button className={list==='today'?'on b':''} onClick={()=>setList('today')}>Due today <b>{work.today.length}</b></button></div></div>
+    {wait?<p className="empty">Loading…</p>:items.length?<div className="d-flist">{items.slice(0,12).map((x,k)=><button key={k} className="d-fitem" onClick={()=>open(x)}>
+     <span className="d-fic"><Icon name={ICON[x.sheet]} size={15}/></span>
+     <div className="d-fmain"><b>{x.party||x.id}</b><small><span className="d-fid">{x.id}</span> · {LABEL[x.sheet]} → {x.stage}{x.person?' · '+x.person:''}</small></div>
+     {x.late?<span className="pill r">{x.late} {x.late===1?'day':'days'} late</span>:<span className="pill b">Today</span>}<Icon name="right" size={15} className="d-go"/></button>)}
+     {items.length>12&&<p className="d-more">+{items.length-12} more</p>}</div>
+    :<div className="d-allgood"><Icon name="check" size={22}/><b>{list==='late'?'No overdue work':'Nothing due today'}</b><span>All caught up! 🎉</span></div>}</div>
+   <h2 className="d-title">Team</h2>
+   <div className="d-card"><h3>Sales person scorecard</h3><p>Click a name to filter the whole dashboard · visits today and overdue are as of now, the rest follow the date range</p>{wait?<p className="empty">Loading…</p>:<Scorecard {...team} canon={canon} personOf={personOf} isOverdue={lateSteps} person={person} onPick={p=>setPerson(p||'All sales persons')}/>}</div>
+   {!wait&&data['Customer Kyc']&&<Coverage kyc={rowsOf('Customer Kyc')} visits={(data['Customer Visit']||[]).filter(r=>mine('Customer Visit',r))} canon={canon} onOpen={id=>goTo('Customer Kyc',0,id)}/>}
 
    <h2 className="d-title">Conversion</h2>{!wait&&<Conversion f={flow}/>}
 
@@ -79,14 +100,5 @@ export function Dashboard({goTo,only,userName,onData,user,onLogout}){
 
    <MailReport/>
 
-   <h2 className="d-title">Today's work</h2>
-   <div className="d-card d-focus"><div className="d-fh"><div><h3>Today's focus</h3><p>Oldest pending work first · click a row to open the record</p></div>
-    <div className="d-seg"><button className={list==='late'?'on r':''} onClick={()=>setList('late')}>Overdue <b>{work.late.length}</b></button><button className={list==='today'?'on b':''} onClick={()=>setList('today')}>Due today <b>{work.today.length}</b></button></div></div>
-    {wait?<p className="empty">Loading…</p>:items.length?<div className="d-flist">{items.slice(0,12).map((x,k)=><button key={k} className="d-fitem" onClick={()=>open(x)}>
-     <span className="d-fic"><Icon name={ICON[x.sheet]} size={15}/></span>
-     <div className="d-fmain"><b>{x.party||x.id}</b><small><span className="d-fid">{x.id}</span> · {LABEL[x.sheet]} → {x.stage}{x.person?' · '+x.person:''}</small></div>
-     {x.late?<span className="pill r">{x.late} {x.late===1?'day':'days'} late</span>:<span className="pill b">Today</span>}<Icon name="right" size={15} className="d-go"/></button>)}
-     {items.length>12&&<p className="d-more">+{items.length-12} more</p>}</div>
-    :<div className="d-allgood"><Icon name="check" size={22}/><b>{list==='late'?'No overdue work':'Nothing due today'}</b><span>All caught up! 🎉</span></div>}</div>
  </section>
 }

@@ -993,3 +993,22 @@ section.ai-page.ai-noside{grid-template-columns:minmax(0,1fr)}
 .original-layout .overlay form.modal .rates .raterow small{display:block;font-weight:normal;color:#5f7d6e}
 .original-layout .overlay form.modal .rates .raterow input{margin:0}
 .original-layout .table td.items div{white-space:nowrap;line-height:1.7}
+
+/* dashboard: sales person scorecard + customer visit coverage */
+.d-score{overflow-x:auto;max-height:420px;overflow-y:auto}
+.d-score table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.d-score th,.d-score td{padding:8px 10px;border-bottom:1px solid #e6efe9;text-align:right;white-space:nowrap}
+.d-score th:first-child{text-align:left;position:sticky;left:0;background:#fff}
+.d-score thead th{position:sticky;top:0;background:#fff;font-size:12px;color:#6f8a7c;z-index:1}
+.d-score thead th:first-child{z-index:2}
+.original-layout .d-score tbody th button{border:0!important;background:transparent!important;box-shadow:none!important;padding:0!important;font:inherit;font-weight:700;color:#15803d!important;cursor:pointer}
+.d-score tr.on td,.d-score tr.on th{background:#f0fdf4}
+.d-score td.r{color:#c0344b;font-weight:700}.d-score td.g{color:#15803d;font-weight:700}.d-score td.z{color:#b5c4bb}
+.d-seg.d-wrap{flex-wrap:wrap}
+.original-layout .d-showall{grid-column:1/-1;justify-self:center}
+@media(max-width:700px){.d-score th,.d-score td{padding:7px 8px}.d-score th:first-child{white-space:normal;min-width:104px;max-width:120px}}
+/* new CRR enquiry: several products */
+.original-layout .crrprods .cprod{background:#f6fbf8;border:1px solid #dcebe1;border-radius:12px;padding:10px 12px;margin-bottom:10px}
+.original-layout .crrprods .cprod>header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 6px;padding:0;border:0;background:none;position:static;color:#166534}
+.original-layout .crrprods .cgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end}
+@media(max-width:640px){.original-layout .crrprods .cgrid{grid-template-columns:1fr}}

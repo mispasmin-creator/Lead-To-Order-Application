@@ -39,7 +39,7 @@ const valueOf=(qty,rate)=>{const r=list(rate).filter(Boolean),q=list(qty);if(!r.
 // why an order was lost -> a short category
 const why=s=>{const t=lc(s);if(!t)return 'Reason not given';if(/rate|price|costly|expens|high/.test(t))return 'Rate / price too high';if(/not required|no requirement|not need|cancel|postpone|hold/.test(t))return 'Not required / on hold';if(/competit|other supplier|trl|another|placed (the )?order|given to|already/.test(t))return 'Went to competitor';if(/delay|late|time|delivery/.test(t))return 'Delivery / timing';if(/quality|spec|technical/.test(t))return 'Quality / specification';return clip(s,40)};
 // same person typed differently ("Ajay Gupta" / "Ajay Kumar Gupta") -> one name; dummy "Testing" rows are dropped
-function makeCanon(names){const reg={},key=n=>{const w=lc(n).split(/\s+/);return w.length>1?w[0]+'|'+w[w.length-1]:w[0]};
+export function makeCanon(names){const reg={},key=n=>{const w=lc(n).split(/\s+/);return w.length>1?w[0]+'|'+w[w.length-1]:w[0]};
  names.forEach(n=>{const t=txt(n);if(!t||/^test/i.test(t))return;const k=key(t);if(!reg[k]||t.length>reg[k].length)reg[k]=t});
  return n=>{const t=txt(n);if(!t||/^test/i.test(t))return '';return reg[key(t)]||t}}
 
