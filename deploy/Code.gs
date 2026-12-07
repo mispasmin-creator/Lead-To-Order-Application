@@ -852,7 +852,9 @@ function waFileLog_(visit,party,person,type,id,url,status){try{const ss=ss_();le
 // One way to complete a visit for the Google Form and the report photos: validate -> save the "Customer Visit" step -> system columns -> next visit -> customer thank-you.
 // fields = {column: text}; o = {method, pics, met, mobile}. Location + gate pass photo must already be in the row.
 function visitComplete_(x,fields,o){const miss=visitMissing_(x);if(miss.length)throw Error('Missing: '+miss.join(', '));
- const p={sheet:VISIT_.sheet,stage:1,row:x.row,revision:direct_rev_(DIRECT_SCHEMA[VISIT_.sheet],x.v),fields};const res=direct_save_(p);visitSys_(x.s,x.row,o);visitAfterSave_(p,res);
+ // Visit Date goes into the sheet as yyyy-MM-dd: the sheet locale is US, so dd/MM/yyyy text would be stored with day and month swapped.
+ const write=Object.assign({},fields),day=vrDayIso_(fields[VF_.date]);if(day)write[VF_.date]=day;
+ const p={sheet:VISIT_.sheet,stage:1,row:x.row,revision:direct_rev_(DIRECT_SCHEMA[VISIT_.sheet],x.v),fields:write};const res=direct_save_(p);visitSys_(x.s,x.row,o);visitAfterSave_(p,res);
  const sv=res.nextVisit,thanked=waThanks_(x,o.met,o.mobile);
  return {next:sv&&sv.next||null,nextId:sv&&sv.row?String(x.s.getRange(sv.row,VISIT_.id).getDisplayValue()):'',thanked};}
 function visitMissing_(x){return [!String(x.v[VF_.loc-1]).trim()?'location':'',!String(x.v[VF_.photo-1]).trim()?'gate pass photo':''].filter(Boolean);}
@@ -1068,11 +1070,12 @@ function visitFormGet(p){const {visitNo,x}=vfOpen_(p),v=x.v,raw=x.s.getRange(x.r
  const pl=raw[VISIT_.planned-1] instanceof Date?Utilities.formatDate(raw[VISIT_.planned-1],CFG.tz,'dd/MM/yyyy'):String(v[VISIT_.planned-1]||'');
  const out={visit:visitNo,party:x.party,person:x.person,planned:pl,completed:Boolean(v[VISIT_.actual-1]),hasLocation:Boolean(String(v[VF_.loc-1]).trim()),hasPhoto:Boolean(String(v[VF_.photo-1]).trim()),
   pending:Boolean(vfPend_(visitNo)),today:Utilities.formatDate(new Date(),CFG.tz,'yyyy-MM-dd'),last:null};
- if(out.completed){out.done={met:v[VF_.met-1],date:v[VF_.date-1]};return out;}
+ const dmy=(r,d)=>r instanceof Date?Utilities.formatDate(r,CFG.tz,'dd/MM/yyyy'):String(d||'');
+ if(out.completed){out.done={met:v[VF_.met-1],date:dmy(raw[VF_.date-1],v[VF_.date-1])};return out;}
  // KYC Frequency (days) of the party: the form fills Next Visit Date = Visit Date + Frequency
  try{const k=direct_list_(KYC_.sheet).rows.find(r=>sameParty_(r.values[KYC_.party-1],x.party));const fq=k?Number(String(k.values[KYC_.freq-1]).trim()):0;out.freq=fq>0&&fq<=366?fq:0;}catch(e){out.freq=0;}
  try{const prev=direct_list_(VISIT_.sheet).rows.filter(r=>r.row!==x.row&&r.values[VISIT_.actual-1]&&sameParty_(r.values[VISIT_.party-1],x.party)).pop();
-  if(prev){const pv=prev.values;out.last={visit:pv[VISIT_.id-1],date:pv[VF_.date-1]||'',met:pv[VF_.met-1]||'',desig:pv[VF_.desig-1]||'',vendor:pv[VF_.vendor-1]||'',mobile:pv[VX_.mobile-1]||''};}}catch(e){}
+  if(prev){const pv=prev.values;out.last={visit:pv[VISIT_.id-1],date:dmy(x.s.getRange(prev.row,VF_.date).getValue(),pv[VF_.date-1]),met:pv[VF_.met-1]||'',desig:pv[VF_.desig-1]||'',vendor:pv[VF_.vendor-1]||'',mobile:pv[VX_.mobile-1]||''};}}catch(e){}
  return out;}
 /** Web form submit. p = {visit, c, f:{met, desig, date(YYYY-MM-DD), pot, req, factory, vendor, next(YYYY-MM-DD), mobile, remarks}} */
 function visitFormSubmit(p){const {visitNo}=vfOpen_(p),f=(p&&p.f)||{},t=k=>String(f[k]==null?'':f[k]).replace(/\r/g,'').trim().slice(0,k==='req'||k==='factory'||k==='remarks'?2000:300);
