@@ -8,18 +8,18 @@ function jsonApi_(data){return ContentService.createTextOutput(JSON.stringify(da
 function doGet(e){const q=(e&&e.parameter)||{};
  if(q['hub.mode']==='subscribe')return ContentService.createTextOutput(q['hub.verify_token']===waVerify_()?String(q['hub.challenge']||''):'forbidden'); // Meta webhook verification
  if(q.visit){try{return vfHtml_(q);}catch(x){console.log('Visit form page failed: '+x.message);return ContentService.createTextOutput('Visit form error: '+x.message);}} // visit report HTML form (link from WhatsApp step 3)
- return jsonApi_({ok:true,message:'Sales Growth JSON API',version:14});} // 14 = field visit report form from WhatsApp
+ return jsonApi_({ok:true,message:'Sales Growth JSON API',version:16});} // 16 = edit a visit from Visit Review, daily limit on overdue visit reminders
 let ME_=null; // logged-in user for the current request
 function doPost(e){try{
  const p=JSON.parse(e.postData.contents);
  if(p&&p.object==='whatsapp_business_account'){try{waWebhook_(p);}catch(x){console.log('WhatsApp webhook failed: '+x.message);}return jsonApi_({ok:true});} // button replies from salesmen
  const open={authStatus,login,setupFirstAdmin,googleLogin,visitFormGet,visitFormSubmit,offerMailPush};
  if(Object.prototype.hasOwnProperty.call(open,p.action))return jsonApi_({ok:true,data:open[p.action](p.payload)});
- const actions={me,originalHealth,originalList,originalSave,uploadFile,masterData,usersList,userSave,callHistory,aiAsk,waVisit,waFieldVisit,checklistData,masterAdd,o2cWeekly,offerMails};
+ const actions={me,originalHealth,originalList,originalSave,uploadFile,masterData,usersList,userSave,callHistory,aiAsk,waVisit,waFieldVisit,checklistData,masterAdd,o2cWeekly,offerMails,visitEdit};
  if(!Object.prototype.hasOwnProperty.call(actions,p.action))throw Error('Unknown API action');
  ME_=session_(p.token);
  if((p.action==='usersList'||p.action==='userSave')&&ME_.role!=='Admin')throw Error('Admin access required');
- if((p.action==='originalList'||p.action==='originalSave')&&!canSheet_(p.payload&&p.payload.sheet))throw Error('You do not have access to this module');
+ if((p.action==='originalList'||p.action==='originalSave'||p.action==='visitEdit')&&!canSheet_(p.payload&&p.payload.sheet))throw Error('You do not have access to this module');
  if(p.action==='aiAsk'&&!canSheet_('AI Assistant'))throw Error('You do not have access to the AI Assistant');
  if(p.action==='callHistory'&&!canSheet_('Nbd Enquiry')&&!canSheet_('Nbd Call Tracker')&&!canSheet_('Campaign')&&!canSheet_('Followup for Shutdown'))throw Error('You do not have access to this module');
  const data=actions[p.action](p.payload);
@@ -219,6 +219,25 @@ function offerItems_(rows){const found={},list=x=>String(x||'').split(',').map(y
 // firm check before saving: the existing record and a new / changed firm value must both be one of the user's firms
 function firmGuard_(p){const l=myFirms_(),c=DIRECT_SCHEMA[p.sheet];if(!l||!c.firmColumn)return;if(p.row){const s=direct_sheet_(p.sheet),row=Number(p.row);if(Number.isInteger(row)&&row>c.header&&row<=s.getLastRow()){const v=s.getRange(row,1,1,c.width).getDisplayValues()[0];if(v[c.id-1]&&!firmOk_(p.sheet,v))throw Error('You do not have access to this firm');}}const nf=p.fields&&p.fields[c.firmColumn];if(nf!==undefined&&String(nf).trim()&&!l.includes(String(nf).trim().toLowerCase()))throw Error('You can only use your firm(s): '+ME_.firms);}
 function originalSave(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');firmGuard_(p);personGuard_(p);const lock=LockService.getScriptLock();lock.waitLock(30000);try{if(p.sheet===FV_.sheet)fvBeforeSave_(p);const res=direct_save_(p);if(!res.duplicate){visitAfterSave_(p,res);if(p.sheet===FV_.sheet){if(Number(p.stage)===0)fvToLeadSafe_(res.row,res);fvAfterSave_(p,res);}if(p.sheet==='Nbd Enquiry'&&Number(p.stage)===1)nbdAfterCall_(p,res);if(p.sheet==='Campaign')campaignAfterSave_(p,res);if(p.sheet==='Complaint Tracker')complaintAfterSave_(p,res);fvFromStatus_(p,res);}return res;}finally{lock.releaseLock();}}
+
+// ---- Correct a visit from Visit Review ("View" > Edit). Only the changed detail cells are written: never Planned / Actual / Delay / Status,
+// and nothing else is triggered (no new visit, no WhatsApp, source records stay as they are). Not for a single sales person's login.
+const VISIT_EDIT_={'Customer Visit':[3,4,8,9,10,11,12,13,14,15,16,23,24,25,26,27],'Field Visit':[5,6,7,8].concat(Array.from({length:37},(_,i)=>12+i))};
+function visitEdit(p){const cols=p&&VISIT_EDIT_[p.sheet];if(!cols)throw Error('This record cannot be edited');if(myPersons_())throw Error('Only the reviewer can edit a visit');firmGuard_(p);
+ const lock=LockService.getScriptLock();lock.waitLock(30000);try{const c=DIRECT_SCHEMA[p.sheet],s=direct_sheet_(p.sheet),row=Number(p.row),review=c.stages[2],remark=review.fields[1];
+  if(!Number.isInteger(row)||row<=c.header||row>s.getLastRow())throw Error('Invalid row');
+  const range=s.getRange(row,1,1,c.width),current=range.getDisplayValues()[0],formulas=range.getFormulas()[0],top=topFormulas_(p.sheet,s);
+  if(!current[c.id-1]||direct_rev_(c,current)!==p.revision)throw Error('Record changed; refresh and retry');
+  if(!current[c.stages[1].actual-1])throw Error('The visit report is not filled yet');
+  const writes={};Object.keys(p.fields||{}).forEach(k=>{const col=Number(k),v=String(p.fields[k]==null?'':p.fields[k]).trim();
+   if(!cols.includes(col)&&!(col===remark&&current[review.actual-1]))throw Error('Field not allowed: '+k);
+   if(v===current[col-1].trim())return;
+   if(!v&&c.required.includes(col))throw Error(c.headers[col-1]+' cannot be blank');
+   if(formulas[col-1]||spilled_(top,col))throw Error('Cannot overwrite formula in column '+col);
+   writes[col]=direct_safe_(v);});
+  if(!Object.keys(writes).length)throw Error('Nothing changed');
+  if(p.sheet===VISIT_.sheet&&writes[remark]!==undefined)writes[VX_.mgr]=writes[remark]; // Manager Remarks column follows Remark
+  Object.keys(writes).forEach(k=>s.getRange(row,Number(k)).setValue(writes[k]));SpreadsheetApp.flush();return {row,id:current[c.id-1]};}finally{lock.releaseLock();}}
 
 // ---- KYC -> Customer Visit automation --------------------------------------
 // Next Visit Date = KYC "Last Visit Date" + "Frequency" (days).
@@ -688,6 +707,7 @@ const WA_SETTINGS=[
  ['VISIT_FORM','Html','Html = visit report HTML form of this script (recommended), App = form page of the app, Google = old Google Form'],
  ['NEW_VISIT_MESSAGE','Yes','Yes / No - message the sales person when a new visit is created'],
  ['DAILY_REMINDERS','Yes','Yes / No - daily reminders for visits due today / overdue'],
+ ['OVERDUE_DAILY_LIMIT','Hareram Ramkathin Maurya=5','These sales persons get only this many reminders a day, only for overdue visits: Name=5, Other Name=3. No = no limit'],
  ['REMINDER_HOUR','9','Hour 0-23 (IST) for daily reminders. After changing it, run installVisitReminders once']];
 let WA_SHEET_=null; // read once per execution
 function waSheetData_(){if(WA_SHEET_)return WA_SHEET_;const out={set:{},book:{}};const s=ss_().getSheetByName(WA_SETUP_SHEET);
@@ -788,18 +808,36 @@ function syncDueKycVisits_(visits,today){
   return due.length;
  }finally{lock.releaseLock();}
 }
+// Sales persons who get only a few reminders a day, and only for overdue KYC visits (setting OVERDUE_DAILY_LIMIT replaces this list, "No" = no limit)
+function waLimits_(){const out={};String(waGet_('OVERDUE_DAILY_LIMIT')||'Hareram Ramkathin Maurya=5').split(/[,;]/).forEach(x=>{const m=x.trim().match(/^(.+?) *[=:] *([0-9]+)$/);if(m)out[aiLc_(m[1])]=Number(m[2]);});return out;}
+// Today's share of one person's overdue visits: parties not reminded for the longest time first, then the oldest planned date.
+// Matched by party name (visit numbers get reused when rows are deleted). What already went today counts in the limit, unless again = true.
+function waPick_(list,who,limit,today,again){const s=ss_().getSheetByName(WA_LOG_SHEET),log=s&&s.getLastRow()>1?s.getRange(2,1,s.getLastRow()-1,7).getValues():[],last={},done=new Set();
+ log.forEach(r=>{if(!(r[0] instanceof Date)||r[5]!=='Overdue'||r[6]!=='Sent'||aiLc_(r[3])!==who)return;const p=aiLc_(r[2]);if(Utilities.formatDate(r[0],CFG.tz,'yyyyMMdd')===today)done.add(p);last[p]=Math.max(last[p]||0,r[0].getTime());});
+ return list.filter(o=>again||!done.has(o.party)).sort((a,b)=>(last[a.party]||0)-(last[b.party]||0)||a.d-b.d).slice(0,again?limit:Math.max(0,limit-done.size));}
+/** Run from the editor (select sendHareramNow > Run): sends 5 overdue visit reminders to Hareram right now, even if today's messages already went. Nobody else gets a message. */
+function sendHareramNow(){if(!waReady_())throw Error('WhatsApp is not set up');
+ const who=aiLc_('Hareram Ramkathin Maurya'),c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),today=Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd');
+ syncDueKycVisits_(s,today); // creates the visit rows of due KYC parties that have none
+ const last=s.getLastRow(),rg=last>c.header?s.getRange(c.header+1,1,last-c.header,c.width):null,v=rg?rg.getDisplayValues():[],raw=rg?rg.getValues():[],list=[];
+ v.forEach((x,i)=>{if(!x[VISIT_.id-1]||x[VISIT_.actual-1]||aiLc_(x[VISIT_.person-1])!==who)return;const d=raw[i][VISIT_.planned-1] instanceof Date?raw[i][VISIT_.planned-1]:parseDayFirst_(raw[i][VISIT_.planned-1],x[VISIT_.planned-1]);
+  if(d&&Utilities.formatDate(d,CFG.tz,'yyyyMMdd')<today)list.push({x,raw:raw[i],d,party:aiLc_(x[VISIT_.party-1])});});
+ const book=waBook_(),lines=waPick_(list,who,waLimits_()[who]||5,today,true).map(o=>{const r=waVisitSend_(o.x,o.raw,'Overdue',book);return o.x[VISIT_.party-1]+': '+(r.ok?'sent':r.error);});
+ const msg='Overdue visits: '+list.length+' | '+(lines.join(' | ')||'nothing to send');console.log(msg);return msg;}
 /** Daily (time trigger): visits due today + overdue visits that are not done yet. Also runnable from the editor. */
 function sendVisitReminders(){if(!waReady_()){const m='WhatsApp not set up (WA_TOKEN, WA_PHONE_ID, WA_TEMPLATE in the "'+WA_SETUP_SHEET+'" sheet)';console.log(m);return m;}
  if(!waOn_('DAILY_REMINDERS')){const m='Daily reminders are switched off (DAILY_REMINDERS = No)';console.log(m);return m;}
  const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),today=Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd');
  const synced=syncDueKycVisits_(s,today),last=s.getLastRow(),book=waBook_();
  const rg=last>c.header?s.getRange(c.header+1,1,last-c.header,c.width):null,v=rg?rg.getDisplayValues():[],raw=rg?rg.getValues():[];
- let sent=0,fail=0,skip=0;
+ let sent=0,fail=0,skip=0,held=0;const limits=waLimits_(),queue={};
  v.forEach((x,i)=>{if(!x[VISIT_.id-1]||x[VISIT_.actual-1])return;const d=raw[i][VISIT_.planned-1] instanceof Date?raw[i][VISIT_.planned-1]:parseDayFirst_(raw[i][VISIT_.planned-1],x[VISIT_.planned-1]);if(!d)return;
   const k=Utilities.formatDate(d,CFG.tz,'yyyyMMdd');const type=k===today?'Today':k<today?'Overdue':null;if(!type)return;
+  const who=aiLc_(x[VISIT_.person-1]);if(limits[who]!==undefined){if(type==='Overdue')(queue[who]=queue[who]||[]).push({x,raw:raw[i],d,party:aiLc_(x[VISIT_.party-1])});return;}
   if(waSentToday_(x[VISIT_.id-1],type)){skip++;return;}const res=waVisitSend_(x,raw[i],type,book);if(res.ok)sent++;else fail++;});
+ Object.keys(queue).forEach(who=>{const pick=waPick_(queue[who],who,limits[who],today);held+=queue[who].length-pick.length;pick.forEach(o=>{const res=waVisitSend_(o.x,o.raw,'Overdue',book);if(res.ok)sent++;else fail++;});});
  let fv='';try{fv=fvReminders_(book,today);}catch(e){fv=' | field visits failed: '+e.message;}
- const msg='Visit reminders - KYC visits scheduled: '+synced+', sent: '+sent+', failed / no number: '+fail+', already sent today: '+skip+fv;console.log(msg);return msg;}
+ const msg='Visit reminders - KYC visits scheduled: '+synced+', sent: '+sent+', failed / no number: '+fail+', already sent today: '+skip+', waiting (daily limit): '+held+fv;console.log(msg);return msg;}
 /** Run once from the editor: daily reminders at about 9 AM (removes an older copy of the trigger first). */
 function installVisitReminders(){ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='sendVisitReminders').forEach(t=>ScriptApp.deleteTrigger(t));
  let hr=parseInt(waGet_('REMINDER_HOUR'),10);if(!(hr>=0&&hr<=23))hr=9;

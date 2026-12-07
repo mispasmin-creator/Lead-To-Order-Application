@@ -30,7 +30,7 @@ const LIST_CACHE=new Map();
 const LAST=new Map();
 export function lastList(sheet){const d=LAST.get(sheet);return d?{...d,stale:true}:null}
 export function call(name,arg,{fresh=false}={}){
-  if(name==='originalSave')LIST_CACHE.clear();
+  if(name==='originalSave'||name==='visitEdit')LIST_CACHE.clear();
   if(name!=='originalList')return rawCall(name,arg);
   const k=arg&&arg.sheet,hit=LIST_CACHE.get(k);
   if(!fresh&&hit&&Date.now()-hit.t<10000)return hit.p;
