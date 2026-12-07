@@ -8,7 +8,7 @@ function jsonApi_(data){return ContentService.createTextOutput(JSON.stringify(da
 function doGet(e){const q=(e&&e.parameter)||{};
  if(q['hub.mode']==='subscribe')return ContentService.createTextOutput(q['hub.verify_token']===waVerify_()?String(q['hub.challenge']||''):'forbidden'); // Meta webhook verification
  if(q.visit){try{return vfHtml_(q);}catch(x){console.log('Visit form page failed: '+x.message);return ContentService.createTextOutput('Visit form error: '+x.message);}} // visit report HTML form (link from WhatsApp step 3)
- return jsonApi_({ok:true,message:'Sales Growth JSON API',version:11});} // 11 = Offer FMS products / qty
+ return jsonApi_({ok:true,message:'Sales Growth JSON API',version:14});} // 14 = field visit report form from WhatsApp
 let ME_=null; // logged-in user for the current request
 function doPost(e){try{
  const p=JSON.parse(e.postData.contents);
@@ -30,19 +30,19 @@ function doPost(e){try{
 function sessionKey_(){const pr=PropertiesService.getScriptProperties();let k=pr.getProperty('SESSION_KEY');if(!k){k=Utilities.getUuid()+Utilities.getUuid();pr.setProperty('SESSION_KEY',k);}return k;}
 function sign_(s){return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(s,sessionKey_()));}
 function findUser_(username){const s=login_(),last=s.getLastRow();if(last<2)return null;const m=loginMap_(s),v=s.getRange(2,1,last-1,Math.max(9,s.getLastColumn())).getValues();const r=v.find(x=>String(x[0]).trim().toLowerCase()===String(username||'').trim().toLowerCase());return r?userOf_(r,m):null;}
-function userOf_(r,m){return {username:String(r[0]).trim().toLowerCase(),hash:String(r[1]),name:String(r[2]),role:r[3]==='Admin'?'Admin':'User',modules:String(r[4]||''),active:String(r[5]).toLowerCase()!=='false',firms:String(r[m.firms-1]||'').trim(),email:String(r[m.email-1]||'').trim().toLowerCase(),photo:photoUrl_(r[m.photo-1])};}
+function userOf_(r,m){return {username:String(r[0]).trim().toLowerCase(),hash:String(r[1]),name:String(r[2]),role:r[3]==='Admin'?'Admin':'User',modules:String(r[4]||''),active:String(r[5]).toLowerCase()!=='false',firms:String(r[m.firms-1]||'').trim(),email:String(r[m.email-1]||'').trim().toLowerCase(),salesPerson:String(r[m.person-1]||'').trim(),photo:photoUrl_(r[m.photo-1])};}
 // Login sheet columns Firms / Email / Profile Url are found by their header (so inserting a column in the sheet cannot break anything); a missing one is added at the end
 let LOGIN_MAP_=null;
 function loginMap_(s){if(LOGIN_MAP_)return LOGIN_MAP_;const h=s.getRange(1,1,1,Math.max(s.getLastColumn(),LOGIN_HEADERS.length)).getDisplayValues()[0].map(x=>normH_(x)),m={};let used=h.reduce((a,x,i)=>x?i+1:a,0);
- [['firms','Firms',['firms']],['email','Email',['email','gmail']],['photo','Profile Url',['profileurl','profilephoto','photourl','photo','profilepicture','profileimage']]].forEach(([k,t,alt])=>{let i=h.findIndex(x=>alt.indexOf(x)>=0);
-  if(i<0){used++;s.getRange(1,used).setValue(t).setFontWeight('bold').setBackground('#2f9e6b').setFontColor('#ffffff');i=used-1;h[i]=normH_(t);}m[k]=i+1;});LOGIN_MAP_=m;return m;}
+ [['firms','Firms',['firms']],['email','Email',['email','gmail']],['photo','Profile Url',['profileurl','profilephoto','photourl','photo','profilepicture','profileimage']],['person','Sales Person',['salesperson','salespersonname']]].forEach(([k,t,alt])=>{let i=h.findIndex(x=>alt.indexOf(x)>=0);
+  if(i<0){used++;if(used>s.getMaxColumns())s.insertColumnsAfter(s.getMaxColumns(),used-s.getMaxColumns());s.getRange(1,used).setValue(t).setFontWeight('bold').setBackground('#2f9e6b').setFontColor('#ffffff');i=used-1;h[i]=normH_(t);}m[k]=i+1;});LOGIN_MAP_=m;return m;}
 // Drive link / file id -> picture address that works in an <img> (the file must be shared as "Anyone with the link")
 function photoUrl_(x){const u=String(x||'').trim();if(!u)return '';const m=u.match(/\/d\/([\w-]{20,})/)||u.match(/[?&]id=([\w-]{20,})/)||u.match(/^([\w-]{25,})$/);if(m)return 'https://drive.google.com/thumbnail?id='+m[1]+'&sz=w256';return /^https:\/\//i.test(u)?u:'';}
 /** the logged-in user as the app shows it (name, role, modules, photo) - called when the app opens so a changed photo / name shows without logging in again */
 function me(){return publicUser_(ME_);}
 // Login sheet column I "Email" = the Gmail / Google account that may sign in as this user
 function findUserByEmail_(email){const e=String(email||'').trim().toLowerCase(),s=login_(),last=s.getLastRow();if(!e||last<2)return null;const m=loginMap_(s),r=s.getRange(2,1,last-1,Math.max(9,s.getLastColumn())).getValues().find(x=>String(x[m.email-1]||'').trim().toLowerCase()===e);return r?userOf_(r,m):null;}
-function publicUser_(u){return {username:u.username,name:u.name,role:u.role,modules:u.role==='Admin'?'*':u.modules,firms:u.role==='Admin'?'':u.firms,photo:u.photo||'',email:u.email||''};}
+function publicUser_(u){return {username:u.username,name:u.name,role:u.role,modules:u.role==='Admin'?'*':u.modules,firms:u.role==='Admin'?'':u.firms,photo:u.photo||'',email:u.email||'',salesPerson:u.role==='Admin'?'':u.salesPerson||''};}
 // Password in the Login sheet can be plain text (typed directly in the sheet) or a hash set from the app (sha256|salt|hash).
 function pwCheck_(pw,stored){stored=String(stored||'').trim();if(!stored||!pw)return false;const parts=stored.split('|');if(parts.length===3&&parts[0]==='sha256')return pwHash_(pw,parts[1])===stored;return pw===stored;}
 // One-time login: token valid 30 days and renewed on use (see doPost). pv = password version: changing the password logs out every device.
@@ -52,7 +52,7 @@ function makeToken_(u){const now=Date.now(),body=Utilities.base64EncodeWebSafe(J
 function session_(token){const t=String(token||'').split('.');if(t.length!==2||sign_(t[0])!==t[1])throw Error('Please log in');const d=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(t[0])).getDataAsString());if(!d.exp||d.exp<Date.now())throw Error('Session expired. Please log in again');const u=findUser_(d.u);if(!u||!u.active)throw Error('Account disabled. Contact the administrator');if(d.pv&&d.pv!==pwVer_(u))throw Error('Session expired. Please log in again');u._iat=d.iat||0;return u;}
 // Parts of a module: access to the parent module includes them
 const SHEET_PARENT={'Running Kiln Inspection':'Campaign','Shutdown Inspection':'Campaign','Followup for Shutdown':'Campaign'};
-function canSheet_(sheet){if(!ME_)return false;if(ME_.role==='Admin')return true;const list=ME_.modules.split(',').map(x=>x.trim());return list.includes(String(sheet||''))||Boolean(SHEET_PARENT[sheet]&&list.includes(SHEET_PARENT[sheet]));}
+function canSheet_(sheet){if(!ME_)return false;if(ME_.role==='Admin')return true;if(myPersons_()&&!PERSON_COLS_[sheet]&&!PERSON_PAGES_.includes(sheet))return false;const list=ME_.modules.split(',').map(x=>x.trim());return list.includes(String(sheet||''))||Boolean(SHEET_PARENT[sheet]&&list.includes(SHEET_PARENT[sheet]));}
 function authStatus(){const s=login_();return {hasUsers:s.getLastRow()>1,googleClientId:aiProp_('GOOGLE_CLIENT_ID')||''};}
 /** "Sign in with Google": p = {credential} (Google ID token from the login page). The Gmail must be saved in User Management (Login sheet column I). */
 function googleLogin(p){const cid=aiProp_('GOOGLE_CLIENT_ID');if(!cid)throw Error('Google sign-in is not set up yet');const cred=String(p&&p.credential||'');if(!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(cred))throw Error('Google sign-in failed. Please try again');
@@ -69,11 +69,28 @@ function login_(){const ss=ss_();let s=ss.getSheetByName(CFG.loginSheet);if(!s){
  if(s.getMaxColumns()<LOGIN_HEADERS.length)s.insertColumnsAfter(s.getMaxColumns(),LOGIN_HEADERS.length-s.getMaxColumns()); // the Firms column (H) must exist
  return s;}
 function pwHash_(pw,salt){salt=salt||Utilities.getUuid().replace(/-/g,'').slice(0,16);const d=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,salt+':'+pw,Utilities.Charset.UTF_8);return ['sha256',salt,Utilities.base64EncodeWebSafe(d)].join('|');}
-function usersList(){const s=login_(),last=s.getLastRow(),firmOptions=firmOptions_();if(last<2)return {users:[],firmOptions};const m=loginMap_(s),v=s.getRange(2,1,last-1,Math.max(9,s.getLastColumn())).getDisplayValues();return {firmOptions,users:v.map((r,i)=>({email:r[m.email-1]||'',row:i+2,username:r[0],hasPassword:Boolean(r[1]),name:r[2],role:r[3]||'User',modules:r[4],active:String(r[5]).toLowerCase()!=='false',updatedAt:r[6],firms:r[m.firms-1]||'',photo:photoUrl_(r[m.photo-1])})).filter(u=>u.username)};}
+function usersList(){const s=login_(),last=s.getLastRow(),firmOptions=firmOptions_();if(last<2)return {users:[],firmOptions,salesAccess:true};const m=loginMap_(s),v=s.getRange(2,1,last-1,Math.max(9,s.getLastColumn())).getDisplayValues();return {firmOptions,salesAccess:true,users:v.map((r,i)=>({salesPerson:r[m.person-1]||'',email:r[m.email-1]||'',row:i+2,username:r[0],hasPassword:Boolean(r[1]),name:r[2],role:r[3]||'User',modules:r[4],active:String(r[5]).toLowerCase()!=='false',updatedAt:r[6],firms:r[m.firms-1]||'',photo:photoUrl_(r[m.photo-1])})).filter(u=>u.username)};}
 // ---- Firm access: Login column H "Firms" (comma list). Blank = all firms. Admins always see all firms.
 // Records of sheets that have a firm column (Lead, CRR, NBD, Offer, Call Tracker, Lost Orders) are shown / saved only for the user's firms.
 function myFirms_(){if(!ME_||ME_.role==='Admin')return null;const l=String(ME_.firms||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);return !l.length||l.includes('*')?null:l;}
 function firmOk_(sheet,values){const l=myFirms_(),c=DIRECT_SCHEMA[sheet];if(!l||!c||!c.firmColumn)return true;return l.includes(String(values[c.firmColumn-1]||'').trim().toLowerCase());}
+// ---- Sales person access: Login column "Sales Person". Filled (non-Admin) = the user sees and saves only that sales person's records
+// (comma list for spelling variants). A module without a sales person column is closed for such a user.
+const PERSON_COLS_={'Lead':[5],'Crr':[9],'Nbd Enquiry':[8],'Nbd Call Tracker':[8],'Offer Fms':[33],'Customer Kyc':[3],'Customer Visit':[4],'Field Visit':[7],'Complaint Tracker':[9,13]};
+const PERSON_PAGES_=['Dashboard','AI Assistant','Reports','Checklist & Delegation'];
+const normName_=x=>String(x||'').replace(/\s+/g,' ').trim().toLowerCase();
+function myPersons_(){if(!ME_||ME_.role==='Admin')return null;const l=String(ME_.salesPerson||'').split(',').map(normName_).filter(Boolean);return l.length?l:null;}
+function personOk_(sheet,values){const l=myPersons_();if(!l)return true;if(sheet==='Offer Fms'&&!normName_(values[32]))return offerMine_(values);return (PERSON_COLS_[sheet]||[]).some(c=>l.includes(normName_(values[c-1])));}
+// an offer sent from NBD has no Sale Person: it belongs to the sales person of its enquiry (enquiry no. AND party must match)
+let MY_ENQ_=null;
+function offerMine_(values){if(!MY_ENQ_){MY_ENQ_={};[['Nbd Enquiry',9],['Crr',4]].forEach(([n,party])=>{direct_list_(n).rows.forEach(r=>{const k=normName_(r.values[1]);if(k&&personOk_(n,r.values))(MY_ENQ_[k]||(MY_ENQ_[k]=[])).push(r.values[party-1]);});});}
+ return (MY_ENQ_[normName_(values[1])]||[]).some(x=>sameParty_(x,values[3])||sameCompany_(x,values[3]));}
+function limited_(){return Boolean(myFirms_()||myPersons_());}
+function recordOk_(sheet,values){return firmOk_(sheet,values)&&personOk_(sheet,values);}
+// before saving: the existing record, and the record as it will be after the save, must both belong to the user
+function personGuard_(p){if(!myPersons_())return;const c=DIRECT_SCHEMA[p.sheet];let cur=new Array(c.width).fill('');
+ if(p.row){const s=direct_sheet_(p.sheet),row=Number(p.row);if(Number.isInteger(row)&&row>c.header&&row<=s.getLastRow())cur=s.getRange(row,1,1,c.width).getDisplayValues()[0];if(cur[c.id-1]&&!personOk_(p.sheet,cur))throw Error('This record belongs to another sales person');}
+ const next=cur.slice();Object.keys(p.fields||{}).forEach(k=>{next[Number(k)-1]=p.fields[k];});if(!personOk_(p.sheet,next))throw Error('Sales Person must be your own name: '+ME_.salesPerson);}
 // firm names used in the sheets (a name must appear at least twice, so one-off typos are skipped)
 function firmOptions_(){const cnt={},name={};Object.keys(DIRECT_SCHEMA).forEach(n=>{const c=DIRECT_SCHEMA[n];if(!c.firmColumn)return;try{const s=ss_().getSheetByName(n);if(!s||s.getLastRow()<=c.header)return;s.getRange(c.header+1,c.firmColumn,s.getLastRow()-c.header,1).getDisplayValues().forEach(x=>{const f=String(x[0]).trim(),k=f.toLowerCase();if(!f||f.length>40)return;cnt[k]=(cnt[k]||0)+1;if(!name[k])name[k]=f;});}catch(e){}});return Object.keys(cnt).filter(k=>cnt[k]>1).map(k=>name[k]).sort();}
 function userSave(p){if(!p)throw Error('Missing data');const username=String(p.username||'').trim().toLowerCase();if(!/^[a-z0-9._@-]{3,60}$/.test(username))throw Error('Username: 3-60 characters (letters, numbers, . _ @ -)');const role=['Admin','User'].includes(p.role)?p.role:'User';const modules=Array.isArray(p.modules)?p.modules.map(String).join(', '):String(p.modules||'');if(role!=='Admin'&&!modules)throw Error('Select at least one module');if(ME_&&username===ME_.username&&(role!=='Admin'||p.active===false))throw Error('You cannot remove your own admin access');const lock=LockService.getScriptLock();lock.waitLock(30000);try{const s=login_(),last=s.getLastRow();const names=last>1?s.getRange(2,1,last-1,1).getDisplayValues().map(r=>String(r[0]).trim().toLowerCase()):[];const idx=names.indexOf(username);const isNew=idx<0;if(isNew&&!p.isNew)throw Error('User not found');if(!isNew&&p.isNew)throw Error('Username already exists');const pw=String(p.password||'');if((isNew||pw)&&pw.length<6)throw Error('Password: at least 6 characters');
@@ -81,6 +98,7 @@ function userSave(p){if(!p)throw Error('Missing data');const username=String(p.u
  const m=loginMap_(s);if(email){const em=last>1?s.getRange(2,m.email,last-1,1).getDisplayValues().map(r=>String(r[0]).trim().toLowerCase()):[];const j=em.indexOf(email);if(j>=0&&j!==idx)throw Error(email+' is already linked to user '+names[j]);}const row=isNew?last+1:idx+2;const old=isNew?['','']:s.getRange(row,1,1,2).getValues()[0];s.getRange(row,1,1,7).setValues([[username,pw?pwHash_(pw):old[1],String(p.name||'').trim(),role,role==='Admin'?'*':modules,p.active!==false,new Date()]]);s.getRange(row,7).setNumberFormat('MM/dd/yyyy HH:mm:ss');
  const firms=role==='Admin'?'':(Array.isArray(p.firms)?p.firms:String(p.firms||'').split(',')).map(x=>String(x).trim()).filter(Boolean).join(', ');s.getRange(row,m.firms).setValue(direct_safe_(firms));
  s.getRange(row,m.email).setValue(email);
+ if(p.salesPerson!==undefined)s.getRange(row,m.person).setValue(direct_safe_(role==='Admin'?'':String(p.salesPerson||'').trim()));
  SpreadsheetApp.flush();return {row,username};}finally{lock.releaseLock();}}
 /** Dropdown lists from the master sheet: row 1 = headers, each column = one list (blank/duplicate values skipped). */
 function masterData(){const s=ss_().getSheetByName(CFG.masterSheet);if(!s)throw Error('Data not found: '+CFG.masterSheet);const v=s.getDataRange().getDisplayValues();const headers=(v[0]||[]).map(h=>String(h).trim());const lists={};headers.forEach((h,c)=>{if(!h)return;const seen=new Set(),out=[];for(let r=1;r<v.length;r++){const x=String(v[r][c]).trim();if(x&&!seen.has(x.toLowerCase())){seen.add(x.toLowerCase());out.push(x);}}lists[h]=out;});return {headers,lists};}
@@ -192,7 +210,7 @@ const top=topFormulas_(p.sheet,s);Object.keys(writes).forEach(k=>{if(fx_(p.sheet
  if(create&&c.seq)CacheService.getScriptCache().put('req:'+p.requestId,JSON.stringify(result),3600);return result;}
 
 function originalHealth(){const enabled=true;return Object.keys(DIRECT_SCHEMA).map(n=>{try{const c=DIRECT_SCHEMA[n],sh=direct_sheet_(n);return {name:n,ok:true,writesEnabled:enabled,headers:sh.getRange(c.header,1,1,c.width).getDisplayValues()[0]};}catch(e){return {name:n,ok:false,error:e.message,writesEnabled:enabled};}});}
-function originalList(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');const r=listRows_(p.sheet);if(myFirms_())r.rows=r.rows.filter(x=>firmOk_(p.sheet,x.values));if(p.sheet==='Lead'){leadCalls_(r.rows);leadVisits_(r.rows);}if(p.sheet==='Nbd Enquiry')openVisits_(r.rows,'Nbd Enquiry',1,8);if(p.sheet==='Offer Fms')offerItems_(r.rows);return r;}
+function originalList(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');const r=listRows_(p.sheet);if(limited_())r.rows=r.rows.filter(x=>recordOk_(p.sheet,x.values));if(p.sheet==='Lead'){leadCalls_(r.rows);leadVisits_(r.rows);}if(p.sheet==='Nbd Enquiry')openVisits_(r.rows,'Nbd Enquiry',1,8);if(p.sheet==='Offer Fms')offerItems_(r.rows);return r;}
 // adds row.items (products + qty of the enquiry) to the Offer FMS rows the app shows: NBD Enquiry first, else CRR. The enquiry no. AND the party must match. Read only.
 function offerItems_(rows){const found={},list=x=>String(x||'').split(',').map(y=>y.trim()),add=(id,party,items)=>{const k=aiLc_(id);if(k&&items.length)(found[k]||(found[k]=[])).push({party,items});};
  try{direct_list_('Nbd Enquiry').rows.forEach(r=>{const v=r.values,q=list(v[22]),u=list(v[23]);add(v[1],v[8],list(v[21]).map((n,i)=>({name:n,qty:q[i]||'',uom:u[i]||''})).filter(x=>x.name));});}catch(e){console.log('Offer products (NBD) failed: '+e.message);}
@@ -200,7 +218,7 @@ function offerItems_(rows){const found={},list=x=>String(x||'').split(',').map(y
  rows.forEach(x=>{const hit=(found[aiLc_(x.values[1])]||[]).find(f=>sameParty_(f.party,x.values[3])||sameCompany_(f.party,x.values[3]));if(hit)x.items=hit.items;});}
 // firm check before saving: the existing record and a new / changed firm value must both be one of the user's firms
 function firmGuard_(p){const l=myFirms_(),c=DIRECT_SCHEMA[p.sheet];if(!l||!c.firmColumn)return;if(p.row){const s=direct_sheet_(p.sheet),row=Number(p.row);if(Number.isInteger(row)&&row>c.header&&row<=s.getLastRow()){const v=s.getRange(row,1,1,c.width).getDisplayValues()[0];if(v[c.id-1]&&!firmOk_(p.sheet,v))throw Error('You do not have access to this firm');}}const nf=p.fields&&p.fields[c.firmColumn];if(nf!==undefined&&String(nf).trim()&&!l.includes(String(nf).trim().toLowerCase()))throw Error('You can only use your firm(s): '+ME_.firms);}
-function originalSave(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');firmGuard_(p);const lock=LockService.getScriptLock();lock.waitLock(30000);try{if(p.sheet===FV_.sheet)fvBeforeSave_(p);const res=direct_save_(p);if(!res.duplicate){visitAfterSave_(p,res);if(p.sheet===FV_.sheet){if(Number(p.stage)===0)fvToLeadSafe_(res.row,res);fvAfterSave_(p,res);}if(p.sheet==='Nbd Enquiry'&&Number(p.stage)===1)nbdAfterCall_(p,res);if(p.sheet==='Campaign')campaignAfterSave_(p,res);if(p.sheet==='Complaint Tracker')complaintAfterSave_(p,res);fvFromStatus_(p,res);}return res;}finally{lock.releaseLock();}}
+function originalSave(p){if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet))throw Error('Unknown module');firmGuard_(p);personGuard_(p);const lock=LockService.getScriptLock();lock.waitLock(30000);try{if(p.sheet===FV_.sheet)fvBeforeSave_(p);const res=direct_save_(p);if(!res.duplicate){visitAfterSave_(p,res);if(p.sheet===FV_.sheet){if(Number(p.stage)===0)fvToLeadSafe_(res.row,res);fvAfterSave_(p,res);}if(p.sheet==='Nbd Enquiry'&&Number(p.stage)===1)nbdAfterCall_(p,res);if(p.sheet==='Campaign')campaignAfterSave_(p,res);if(p.sheet==='Complaint Tracker')complaintAfterSave_(p,res);fvFromStatus_(p,res);}return res;}finally{lock.releaseLock();}}
 
 // ---- KYC -> Customer Visit automation --------------------------------------
 // Next Visit Date = KYC "Last Visit Date" + "Frequency" (days).
@@ -331,7 +349,7 @@ function appendCallLog_(v,status,call,next){const s=callLogSheet_(),last=s.getLa
  const row=[new Date(),direct_safe_(enq),direct_safe_(String(v[8]||'').trim()),ME_?ME_.username:'',status,String(v[36]||'').trim(),direct_safe_(String(call.say||'').trim()),next||'',direct_safe_(String(call.remarks||'').trim()),n+1];
  s.getRange(last+1,1,1,row.length).setValues([row]);s.getRange(last+1,1).setNumberFormat('MM/dd/yyyy HH:mm:ss');if(next instanceof Date)s.getRange(last+1,8).setNumberFormat('MM/dd/yyyy');return n+1;}
 /** All calls of one enquiry, newest first. p = {enquiry} */
-function callHistory(p){if(p&&p.kind==='shutdown')return shutdownHistory_(p.enquiry);const enq=String(p&&p.enquiry||'').trim();if(!enq)throw Error('Enquiry No. missing');
+function callHistory(p){if(myPersons_()){if(p&&p.kind==='shutdown')throw Error('You do not have access to this module');const k=normName_(p&&p.enquiry);if(!direct_list_('Nbd Enquiry').rows.some(r=>normName_(r.values[1])===k&&personOk_('Nbd Enquiry',r.values)))throw Error('This enquiry belongs to another sales person');}if(p&&p.kind==='shutdown')return shutdownHistory_(p.enquiry);const enq=String(p&&p.enquiry||'').trim();if(!enq)throw Error('Enquiry No. missing');
  const calls=(nbdCalls_()[enq.toLowerCase()]||[]).slice().reverse();return {calls:calls.map((c,i)=>({at:c.at,by:c.by,status:c.status,stage:c.stage,say:c.say,next:c.next,remarks:c.remarks,no:calls.length-i}))};}
 
 // ---- Lead call history: one row per call in "Lead Call Log" (created automatically, never overwritten). The Lead sheet itself keeps only the latest call.
@@ -389,7 +407,7 @@ function aiWhere_(){let id='?';try{id=ScriptApp.getScriptId();}catch(e){}return 
 function authorizeAI(){const key=aiProp_('OPENAI_API_KEY');if(!key){const m='OPENAI_API_KEY not found ('+aiWhere_()+'). Script properties: '+aiPropNames_();console.log(m);return m;}
  const r=UrlFetchApp.fetch('https://api.openai.com/v1/models',{headers:{Authorization:'Bearer '+key},muteHttpExceptions:true});const msg='['+aiWhere_()+'] OpenAI answered HTTP '+r.getResponseCode()+(r.getResponseCode()===200?' - the key works':' - check the key / billing');console.log(msg);return msg;}
 function aiSheets_(){return Object.keys(DIRECT_SCHEMA).filter(n=>canSheet_(n));}
-function aiRows_(n){try{const rows=listRows_(n).rows;return myFirms_()?rows.filter(r=>firmOk_(n,r.values)):rows;}catch(e){return [];}}
+function aiRows_(n){try{const rows=listRows_(n).rows;return limited_()?rows.filter(r=>recordOk_(n,r.values)):rows;}catch(e){return [];}}
 function aiCol_(c,re,not){const i=c.headers.findIndex(h=>re.test(h||'')&&!(not&&not.test(h||'')));return i<0?null:i;}
 const AI_PARTY=/party name|name of (the )?company|party names/i,AI_PERSON=/sales? person|sale person/i,AI_FIRM=/firm name/i;
 function aiPending_(n,r){const c=DIRECT_SCHEMA[n],v=r.values,out=[];c.stages.forEach(s=>{let pend=false,due='';
@@ -733,7 +751,7 @@ function waVisitSend_(v,raw,type,book){const visitNo=String(v[VISIT_.id-1]).trim
 /** App button: send the visit reminder for one Customer Visit row now. p = {row} */
 function waVisit(p){if(!canSheet_(VISIT_.sheet))throw Error('You do not have access to Customer Visit');if(!waReady_())throw Error('WhatsApp is not set up yet. Ask the administrator to fill WA_TOKEN, WA_PHONE_ID and WA_TEMPLATE in the "'+WA_SETUP_SHEET+'" sheet.');
  const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),row=Number(p&&p.row);if(!Number.isInteger(row)||row<=c.header||row>s.getLastRow())throw Error('Invalid row');
- const r=s.getRange(row,1,1,c.width),v=r.getDisplayValues()[0];if(!v[VISIT_.id-1])throw Error('Visit not found');const res=waVisitSend_(v,r.getValues()[0],'Manual');if(!res.ok)throw Error(res.error);return {sent:true,to:'+'+res.to};}
+ const r=s.getRange(row,1,1,c.width),v=r.getDisplayValues()[0];if(!v[VISIT_.id-1])throw Error('Visit not found');if(!personOk_(VISIT_.sheet,v))throw Error('This record belongs to another sales person');const res=waVisitSend_(v,r.getValues()[0],'Manual');if(!res.ok)throw Error(res.error);return {sent:true,to:'+'+res.to};}
 // new visit created by the KYC automation -> tell the sales person (never blocks saving)
 // A visit planned for a later day is NOT messaged now (the template says "Today's visit plan"): the daily reminder sends it on its planned date.
 function waNewVisit_(row){if(!waReady_()||!waOn_('NEW_VISIT_MESSAGE'))return;try{const c=DIRECT_SCHEMA[VISIT_.sheet],r=direct_sheet_(VISIT_.sheet).getRange(row,1,1,c.width),v=r.getDisplayValues()[0],raw=r.getValues()[0];
@@ -916,6 +934,7 @@ function waIncoming_(m){const cache=CacheService.getScriptCache();if(m.id){if(ca
   const sess=waSess_(from);
   const text=((m.text&&m.text.body)||'').trim();
   if(sess&&/^rs_/.test(sess.step)){rsReply_(sess,from,payload,text,say,log);return;}
+  if(sess&&sess.step==='fv'){fvChat_(sess,m,from,payload,text,say,log);return;}
   if(/^RS[DR]\|/.test(payload)){say('ℹ️ Ye list purani ho gayi. Reminder message mein "Reschedule Visit" dobara dabaiye.');return;}
   if(sess&&/^(cancel|stop|band|ruko)$/i.test(text)){waSess_(from,null);say('❌ Visit report band kar diya. Dobara shuru karne ke liye reminder message mein "Visit Completed" dabaiye ya app mein details bhariye.');return;}
   if(!sess){log('','','','Received',text||m.type);return;}
@@ -1110,7 +1129,7 @@ function testVisitFormPage(){const visit=String(direct_list_(VISIT_.sheet).rows.
  const out=vfHtml_({visit:visit,c:vfCode_(visit)}),m='Form link: '+vfHtmlLink_(visit)+'\nPage OK ('+out.getContent().length+' chars). Title: '+out.getTitle();console.log(m);return m;}
 // the check code goes in 'k': Apps Script web apps refuse a query parameter named 'c' (the page then fails with HTTP 400)
 function vfHtmlLink_(visitNo){return vfScriptUrl_()+'?visit='+encodeURIComponent(visitNo)+'&k='+vfCode_(visitNo);}
-function vfHtml_(q){const code=String(q.k||q.c||'');let data;try{data={ok:true,info:visitFormGet({visit:q.visit,c:code}),c:code};}catch(e){data={ok:false,error:e.message};}
+function vfHtml_(q){if(/^FV-/i.test(String(q.visit||'')))return fvHtml_(q);const code=String(q.k||q.c||'');let data;try{data={ok:true,info:visitFormGet({visit:q.visit,c:code}),c:code};}catch(e){data={ok:false,error:e.message};}
  const json=JSON.stringify(data).replace(/</g,'\\u003c');
  return HtmlService.createHtmlOutput(VF_HTML.replace('__DATA__',json).replace('__LOGO__',vfAppUrl_()+'/logo.png'))
   .setTitle('Visit Report'+(data.ok?' '+data.info.visit:'')).addMetaTag('viewport','width=device-width, initial-scale=1');}
@@ -1288,7 +1307,7 @@ function fvWaSend_(v,raw,type,book,coordinator){const no=String(v[1]).trim(),par
  const when=raw[FV_.planned-1] instanceof Date?raw[FV_.planned-1]:parseDayFirst_(raw[FV_.planned-1],v[FV_.planned-1]);
  const dateTxt=(when?waLongDate_(when):String(v[FV_.planned-1]||'-'))+' (Field Visit'+(type==='Overdue'?' - Overdue':'')+')';
  const work=purpose||((FV_SRC_LABEL_[src]||src)+(sid?' '+sid:''));
- const partyTxt=party+' ('+no+') · Kaam: '+work+(sid&&purpose?' ['+sid+']':'')+' · Visit ke baad report app mein submit karein ('+(coordinator?coordinator+' - ':'')+'Sales Coordinator)';
+ const partyTxt=party+' ('+no+') · Kaam: '+work+(sid&&purpose?' ['+sid+']':'')+' · Visit ke baad "Visit Completed" dabakar report bharein ('+(coordinator?coordinator+' - ':'')+'Sales Coordinator)';
  const to=(book||waBook_())[aiLc_(person)]||'',by=ME_?ME_.username:'system',t='Field Visit '+type;
  if(!to){waLog_([new Date(),no,party,person,'',t,'Skipped','No WhatsApp number for this sales person',by]);return {ok:false,error:'No WhatsApp number for "'+(person||'(blank)')+'". Add it in the WhatsApp Setup sheet or Pasmin Master.'};}
  try{const id=waTemplate_(to,[person,dateTxt,partyTxt],['DONE|'+no,'RESCH|'+no]);waLog_([new Date(),no,party,person,to,t,'Sent',id,by]);return {ok:true,to:to};}
@@ -1296,7 +1315,7 @@ function fvWaSend_(v,raw,type,book,coordinator){const no=String(v[1]).trim(),par
 /** App button: WhatsApp the field visit to its sales person now. p = {row} */
 function waFieldVisit(p){if(!canSheet_(FV_.sheet))throw Error('You do not have access to Field Visit');if(!waReady_())throw Error('WhatsApp is not set up yet. Ask the administrator to fill WA_TOKEN, WA_PHONE_ID and WA_TEMPLATE in the "'+WA_SETUP_SHEET+'" sheet.');
  const c=DIRECT_SCHEMA[FV_.sheet],s=direct_sheet_(FV_.sheet),row=Number(p&&p.row);if(!Number.isInteger(row)||row<=c.header||row>s.getLastRow())throw Error('Invalid row');
- const r=s.getRange(row,1,1,c.width),v=r.getDisplayValues()[0];if(!v[c.id-1])throw Error('Visit not found');if(v[FV_.actual-1])throw Error('The report of this visit is already submitted');
+ const r=s.getRange(row,1,1,c.width),v=r.getDisplayValues()[0];if(!v[c.id-1])throw Error('Visit not found');if(!personOk_(FV_.sheet,v))throw Error('This record belongs to another sales person');if(v[FV_.actual-1])throw Error('The report of this visit is already submitted');
  const res=fvWaSend_(v,r.getValues()[0],'Manual',null,ME_?(ME_.name||ME_.username):'');if(!res.ok)throw Error(res.error);return {sent:true,to:'+'+res.to};}
 // daily: field visits planned today or earlier whose report is not in yet (once a day per visit)
 function fvReminders_(book,today){const s0=ss_().getSheetByName(FV_.sheet);if(!s0)return '';const c=DIRECT_SCHEMA[FV_.sheet],s=direct_sheet_(FV_.sheet),last=s.getLastRow();if(last<=c.header)return '';
@@ -1305,13 +1324,108 @@ function fvReminders_(book,today){const s0=ss_().getSheetByName(FV_.sheet);if(!s
   const k=Utilities.formatDate(d,CFG.tz,'yyyyMMdd'),type=k===today?'Today':k<today?'Overdue':null;if(!type||waSentToday_(x[c.id-1],'Field Visit '+type))return;
   const r=fvWaSend_(x,raw[i],type,book,'');if(r.ok)sent++;else fail++;});
  return ' | field visits sent: '+sent+', failed: '+fail;}
-// "Visit Completed" pressed on a field visit message ("Reschedule Visit" is handled by rsStart_)
+// "Visit Completed" pressed on a field visit message ("Reschedule Visit" is handled by rsStart_):
+// location -> gate pass photo (both in the chat) -> link of the HTML report form, which shows the questions of the visit's source.
 function fvWaReply_(kind,no,from,say,log){const f=fvRowOf_(no);if(!f){log(no,'','','Ignored','Field visit not found');return;}
  const party=String(f.v[FV_.party-1]).trim(),person=String(f.v[FV_.person-1]).trim();let book={};try{book=waBook_();}catch(e){}
  if(book[aiLc_(person)]!==from){log(no,party,person,'Ignored','Button pressed from a number that is not this sales person');return;}
  if(f.v[FV_.actual-1]){say('ℹ️ '+party+' ('+no+') ka report pehle hi submit ho chuka hai.');return;}
- log(no,party,person,'Visit Completed (WhatsApp)','Asked to submit the report in the app');
- say('✅ Thank you '+person+' Ji!\n'+party+' ('+no+')\n\n📝 Ab app mein report submit kariye:\n'+vfAppUrl_()+'\nField Visit → Visit Report → '+no+' → Complete\n\nReport submit hote hi Sales Coordinator ko mil jaayegi.');}
+ log(no,party,person,'Visit Completed (WhatsApp)','Bot started: field visit report');
+ say('✅ Thank you '+person+' Ji!\n'+party+' ('+no+')');
+ fvNextAsk_(no,from,f,false,say);}
+// ask what is still missing in the chat, then send the form link
+function fvNextAsk_(no,from,f,photoDone,say){
+ if(!String(f.v[13]).trim()){waSess_(from,{visit:no,step:'fv',ask:'loc'});try{waLocMsg_(from,'📍 Neeche "Send location" dabakar apni abhi ki location bhejiye.');}catch(e){say('📍 📎 > Location > "Send your current location" bhejiye.');}return;}
+ if(!photoDone&&!String(f.v[12]).trim()){waSess_(from,{visit:no,step:'fv',ask:'photo'});say('📷 Gate Pass / site ki photo bhejiye (nahi hai to *skip* likhiye).');return;}
+ waSess_(from,null);say('📝 Ab visit report is form mein bhar kar Submit kariye:\n'+vfHtmlLink_(no));}
+function fvChat_(sess,m,from,payload,text,say,log){const no=sess.visit;
+ if(/^(cancel|stop|band|ruko)$/i.test(text)){waSess_(from,null);say('❌ Band kar diya. Dobara shuru karne ke liye "Visit Completed" dabaiye.');return;}
+ const f=fvRowOf_(no);if(!f||f.v[FV_.actual-1]){waSess_(from,null);say('ℹ️ Is visit ka report pehle hi submit ho chuka hai.');return;}
+ const party=String(f.v[FV_.party-1]).trim(),person=String(f.v[FV_.person-1]).trim();
+ if(sess.ask==='photo'){const media=m.type==='image'?m.image:(m.type==='document'&&m.document&&/^image\//.test(m.document.mime_type||'')?m.document:null);
+  if(media){let md;try{md=waMedia_(media.id,'GatePass-'+no+'-'+Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd-HHmmss'));}
+    catch(e){waFileLog_(no,party,person,'Gate Pass','','','Failed: '+e.message);say('⚠️ Photo save nahi ho payi. Dobara bhejiye, ya *skip* likhiye.');return;}
+   f.s.getRange(f.row,13).setValue(md.url);SpreadsheetApp.flush();f.v[12]=md.url;waFileLog_(no,party,person,'Gate Pass',md.id,md.url,'Saved');log(no,party,person,'Photo received',md.url);}
+  else if(!/^(skip|nahi|nahin|no|na|-)$/i.test(text)){say('📷 Photo bhejiye, ya *skip* likhiye.');return;}
+  fvNextAsk_(no,from,f,true,say);return;}
+ const L=m.type==='location'&&m.location;if(!L){say('📍 Location zaroori hai. "Send location" button dabaiye, ya 📎 > Location > "Send your current location".');return;}
+ const addr=[L.name,L.address].filter(Boolean).join(', '),link=(addr?addr+' | ':'')+'https://maps.google.com/?q='+L.latitude+','+L.longitude;
+ f.s.getRange(f.row,14).setValue(direct_safe_(link));SpreadsheetApp.flush();f.v[13]=link;log(no,party,person,'Location received',link);
+ fvNextAsk_(no,from,f,false,say);}
+
+// ---- Field visit report HTML form: <web app /exec URL>?visit=FV-004&k=<check code> ----
+// [column, label, type, options]. Types: text, area, date, tel, pick. The required ones are fvRequired_(source).
+function fvFormFields_(src){const YN=['Yes','No'];
+ const top=[[15,'Person Met','text'],[16,'Designation','text'],[17,'Person Mobile','tel'],[12,'Visit Date','date'],[20,'Visit Outcome (kya baat hui)','area']];
+ const own={
+  'Lead':[[23,'Plant Type','pick',['DRI / Sponge Iron Kiln','Pellet Plant','Induction Furnace (SMS)','Rolling Mill','DI Pipe','WHRB','Thermal Power','CFBC Boiler','AFBC Boiler','Cement','Other']],[24,'Plant Capacity (Kilns / Size / TPD)','text'],[25,'Current Refractory Supplier','text'],[26,'Annual Consumption (MT)','text'],[27,'Next Shutdown Date','date'],[28,'Interest Level','pick',['Hot','Warm','Cold']],[29,'Enquiry Received','pick',YN],[30,'Products & Qty Discussed','area']],
+  'Nbd Enquiry':[[30,'Products & Qty Discussed','area'],[31,'Competitor & Rate','text'],[32,'Customer Target Price','text'],[33,'Revise Offer','pick',YN],[34,'Expected Order Date','date'],[35,'Order Chance %','text']],
+  'Order Not Received':[[36,'Order Given To','text'],[37,'Competitor Rate','text'],[38,'Loss Reason','pick',['Price','Quality','Delivery','Specification','Relationship','Other']],[39,'Sample Taken','pick',YN],[40,'Sample Code','text'],[41,'Next Requirement Date','date']],
+  'Complaint Tracker':[[42,'Problem Area','text'],[43,'Campaign Days','text'],[44,'Root Cause','pick',['Material Issue','Application Issue','Operation Issue','Not Clear']],[45,'Material DO / Batch','text'],[46,'Action Taken On Site','area'],[47,'Material Replacement Qty','text'],[48,'Problem Solved','pick',['Solved','Not Solved']]]}[src]||[];
+ const need=fvRequired_(src);
+ return top.concat(own,[[21,'Next Action','text'],[22,'Next Date','date']]).map(([col,label,type,options])=>({col,label,type,options:options||[],required:need.indexOf(col)>=0}));}
+function fvOpen_(p){const no=String(p&&p.visit||'').trim().toUpperCase(),code=String(p&&p.c||'').trim();
+ if(!/^FV-\d{1,6}$/.test(no)||!code||code!==vfCode_(no))throw Error('This link is not valid. Please use the latest link from WhatsApp.');
+ const f=fvRowOf_(no);if(!f)throw Error('Visit '+no+' not found.');return {no,f};}
+function fvFormGet(p){const {no,f}=fvOpen_(p),v=f.v,src=String(v[FV_.src-1]).trim(),when=f.raw[FV_.planned-1];
+ return {visit:no,party:String(v[FV_.party-1]),person:String(v[FV_.person-1]),planned:when instanceof Date?Utilities.formatDate(when,CFG.tz,'dd/MM/yyyy'):String(v[FV_.planned-1]||''),
+  purpose:String(v[FV_.purpose-1]||''),completed:Boolean(v[FV_.actual-1]),hasLocation:Boolean(String(v[13]).trim()),hasPhoto:Boolean(String(v[12]).trim()),
+  today:Utilities.formatDate(new Date(),CFG.tz,'yyyy-MM-dd'),fields:fvFormFields_(src)};}
+/** Form submit (google.script.run). p = {visit, c, f:{column:value}}; dates as YYYY-MM-DD. Same save as the app's "Visit Report" step. */
+function fvFormSubmit(p){const {no}=fvOpen_(p),given=(p&&p.f)||{},today=Utilities.formatDate(new Date(),CFG.tz,'yyyy-MM-dd');
+ const lock=LockService.getScriptLock();lock.waitLock(30000);let f=null,party='',person='';const logf=(st,d)=>waLog_([new Date(),no,party,person,'','Web Form',st,d||'','web form']);
+ try{f=fvRowOf_(no);party=String(f.v[FV_.party-1]).trim();person=String(f.v[FV_.person-1]).trim();
+  if(f.v[FV_.actual-1])throw Error('This visit is already reported.');
+  const fields={};
+  fvFormFields_(String(f.v[FV_.src-1]).trim()).forEach(q=>{const x=String(given[q.col]==null?'':given[q.col]).replace(/\r/g,'').trim().slice(0,q.type==='area'?2000:300);
+   if(!x){if(q.required)throw Error(q.label+' is required');return;}
+   if(q.type==='date'&&!/^\d{4}-\d{2}-\d{2}$/.test(x))throw Error(q.label+': choose a date');
+   if(q.type==='pick'&&q.options.indexOf(x)<0)throw Error(q.label+': choose from the list');
+   fields[q.col]=x;});
+  if(fields[12]>today)throw Error('Visit Date cannot be in the future');
+  if(fields[22]&&fields[22]<today)throw Error('Next Date cannot be in the past');
+  const save={sheet:FV_.sheet,stage:1,row:f.row,revision:direct_rev_(DIRECT_SCHEMA[FV_.sheet],f.v),fields},res=direct_save_(save);fvAfterSave_(save,res);
+  logf('Report saved (Web Form)',res.writeBackError?'Source record not updated: '+res.writeBackError:'');
+  try{const to=waBook_()[aiLc_(person)];if(to){waSess_(to,null);waText_(to,['🎉 *Visit report save ho gayi* - '+party+' ('+no+')','👤 '+vrCut_(fields[15],60),'📝 '+vrCut_(fields[20],80),fields[22]?'📆 Next: '+fields[22].split('-').reverse().join('/'):'','Sales Coordinator ko mil gayi. Thank you '+person+' Ji!'].filter(Boolean).join('\n'));}}catch(e){console.log('Field visit confirmation failed: '+e.message);}
+  return {done:true};
+ }catch(err){logf('Failed',err.message);throw err;}finally{lock.releaseLock();}}
+function fvHtml_(q){const code=String(q.k||q.c||'');let data;try{data={ok:true,info:fvFormGet({visit:q.visit,c:code}),c:code};}catch(e){data={ok:false,error:e.message};}
+ const json=JSON.stringify(data).replace(/</g,'\\u003c'),style=VF_HTML.slice(VF_HTML.indexOf('<style>'),VF_HTML.indexOf('</style>'))+'select{display:block;width:100%;margin-top:6px;font:inherit;font-size:16px;color:#111827;border:1px solid #cfe2d7;border-radius:11px;padding:11px 12px;background:#fff}</style>';
+ return HtmlService.createHtmlOutput(FV_HTML.replace('__STYLE__',()=>style).replace('__DATA__',()=>json).replace('__LOGO__',()=>vfAppUrl_()+'/logo.png'))
+  .setTitle('Field Visit Report'+(data.ok?' '+data.info.visit:'')).addMetaTag('viewport','width=device-width, initial-scale=1');}
+const FV_HTML=`<!doctype html><html><head><meta charset="utf-8">__STYLE__</head><body><div class="pg"><div class="cd" id="app"></div></div><script>
+var D=__DATA__,LOGO='__LOGO__',KEY='fv-draft-'+(D.ok?D.info.visit:'');
+function e(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function head(){return '<div class="br"><img src="'+e(LOGO)+'" alt=""><div><b>Field Visit Report</b><small>Passary Refractories</small></div></div>';}
+function vtop(i){return '<div class="vi"><div><span>Party</span><b>'+e(i.party||'-')+'</b></div><div><span>Visit No.</span><b>'+e(i.visit)+'</b></div><div><span>Sales person</span><b>'+e(i.person||'-')+'</b></div><div><span>Planned</span><b>'+e(i.planned||'-')+'</b></div></div>';}
+function msg(c,t,p){return '<div class="ms '+c+'"><b>'+e(t)+'</b>'+(p?'<p>'+e(p)+'</p>':'')+'</div>';}
+function chip(ok,t){return '<span class="'+(ok?'ok':'no')+'">'+(ok?'&#10003; ':'! ')+t+'</span>';}
+function box(q,today){var n=' name="'+q.col+'"',l='<label>'+e(q.label)+(q.required?' *':'');
+ if(q.type==='pick')return l+'<select'+n+'><option value="">Chunein</option>'+q.options.map(function(o){return '<option>'+e(o)+'</option>';}).join('')+'</select></label>';
+ if(q.type==='area')return l+'<textarea'+n+' rows="3" maxlength="2000"></textarea></label>';
+ var limit=q.col===12?' max="'+e(today)+'"':q.col===22?' min="'+e(today)+'"':'';
+ return l+'<input'+n+' type="'+q.type+'" maxlength="300"'+limit+'></label>';}
+var app=document.getElementById('app');
+function render(){
+ if(!D.ok){app.innerHTML=head()+msg('r','Form nahi khula',D.error);return;}
+ var i=D.info;if(i.completed){app.innerHTML=head()+vtop(i)+msg('g','Is visit ka report pehle hi submit ho chuka hai','');return;}
+ var f={12:i.today};try{var d=JSON.parse(localStorage.getItem(KEY)||'{}');for(var k in d)f[k]=d[k];}catch(x){}
+ app.innerHTML=head()+vtop(i)+'<div class="ck">'+chip(i.hasLocation,'Location')+chip(i.hasPhoto,'Photo')+'</div>'
+  +(i.purpose?'<p class="ht">Kaam: '+e(i.purpose)+'</p>':'')
+  +'<form id="fm" novalidate>'+i.fields.map(function(q){return box(q,i.today);}).join('')
+  +'<div id="er"></div><button class="sb" id="sb" type="submit">Submit visit report</button><p class="mu">Form bharte waqt draft is phone par save rehta hai.</p></form>';
+ var fm=document.getElementById('fm'),el=function(c){return fm.querySelector('[name="'+c+'"]');}; // by name: elements[12] would be the 12th box
+ i.fields.forEach(function(q){if(f[q.col])el(q.col).value=f[q.col];});
+ fm.addEventListener('input',function(ev){var n=ev.target.name;if(!n)return;f[n]=ev.target.value;try{localStorage.setItem(KEY,JSON.stringify(f));}catch(x){}});
+ fm.onsubmit=function(ev){ev.preventDefault();var er=document.getElementById('er'),sb=document.getElementById('sb'),send={},need=[];er.innerHTML='';
+  i.fields.forEach(function(q){send[q.col]=el(q.col).value.trim();if(q.required&&!send[q.col])need.push(q.label);});
+  if(need.length){er.innerHTML=msg('r','',need.join(', ')+' bhariye.');return;}
+  sb.disabled=true;sb.textContent='Saving...';
+  google.script.run.withSuccessHandler(function(){try{localStorage.removeItem(KEY);}catch(x){}window.scrollTo(0,0);app.innerHTML=head()+vtop(i)+msg('g','Visit report save ho gayi','Sales Coordinator ko mil gayi. Ab ye page band kar sakte hain.');})
+   .withFailureHandler(function(x){sb.disabled=false;sb.textContent='Submit visit report';er.innerHTML=msg('r','',(x&&x.message)||String(x));})
+   .fvFormSubmit({visit:i.visit,c:D.c,f:send});};}
+render();
+</script></body></html>`;
 
 // ==== Offer mail report ============================================================================
 // Offers are mailed from the two sales-coordinator mail IDs. A small script in EACH of those accounts (deploy/OfferMailCollector.gs)
@@ -1340,7 +1454,7 @@ function omParties_(){const map={};[['Nbd Enquiry',18,9],['Lead',17,6]].forEach(
 /** Dashboard: offer mails of the last 180 days, newest first. */
 function offerMails(){if(!canSheet_('Dashboard'))throw Error('You do not have access to the Dashboard');
  let sync={};try{sync=JSON.parse(PropertiesService.getScriptProperties().getProperty('OFFER_MAIL_SYNC')||'{}');}catch(e){}
- const s=ss_().getSheetByName(OM_SHEET),out={boxes:OFFER_MAIL_IDS,sync,mails:[]};if(!s||s.getLastRow()<2)return out;
+ const s=ss_().getSheetByName(OM_SHEET),out={boxes:OFFER_MAIL_IDS,sync,mails:[]};if(!s||s.getLastRow()<2||myPersons_())return out; // company mails are not shown to a single sales person
  const from=Date.now()-180*86400000,party=omParties_();
  s.getRange(2,1,s.getLastRow()-1,5).getValues().forEach(r=>{if(!(r[0] instanceof Date)||r[0].getTime()<from)return;const to=String(r[2]);const hit=(to.toLowerCase().match(/[^\s,;<>"']+@[^\s,;<>"']+/g)||[]).find(a=>party[a]);
   out.mails.push({at:r[0].toISOString(),box:String(r[1]).toLowerCase(),to,party:hit?party[hit]:'',subject:String(r[3]),files:String(r[4])});});
@@ -1420,7 +1534,7 @@ function ckTasks_(){const today=Utilities.formatDate(new Date(),CFG.tz,'yyyy-MM-
    const date=ckDay_(type==='Delegation'&&g(r,iPlan)?g(r,iPlan):g(r,iStart)),actual=g(r,iAct),status=g(r,iStat),done=Boolean(actual)||/^(done|completed|yes)$/i.test(status);
    out.push({type,id:g(r,iId),firm:g(r,iFirm),givenBy:g(r,iBy),person,task:g(r,iTask).slice(0,400),date,freq:g(r,iFreq),actual,status,remarks:g(r,iRem).slice(0,200),
     state:done?'done':!date?'pending':date<today?'overdue':date===today?'today':'upcoming'});}};
- read('Checklist',CK_.tabs.checklist);read('Delegation',CK_.tabs.delegation);return {today,tasks:out,salesFilter:false};}
+ read('Checklist',CK_.tabs.checklist);read('Delegation',CK_.tabs.delegation);const mine=myPersons_();return {today,tasks:mine?out.filter(t=>mine.includes(normName_(t.person))):out,salesFilter:false};}
 /** App page: checklist + delegation tasks of sales persons (pending, overdue, upcoming, done). */
 function checklistData(){if(!canSheet_(CK_.module))throw Error('You do not have access to Checklist & Delegation');const d=ckTasks_();
  // keep the payload small: done tasks of the last 60 days, upcoming tasks of the next 60 days
