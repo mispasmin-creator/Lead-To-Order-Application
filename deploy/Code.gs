@@ -8,7 +8,7 @@ function jsonApi_(data){return ContentService.createTextOutput(JSON.stringify(da
 function doGet(e){const q=(e&&e.parameter)||{};
  if(q['hub.mode']==='subscribe')return ContentService.createTextOutput(q['hub.verify_token']===waVerify_()?String(q['hub.challenge']||''):'forbidden'); // Meta webhook verification
  if(q.visit){try{return vfHtml_(q);}catch(x){console.log('Visit form page failed: '+x.message);return ContentService.createTextOutput('Visit form error: '+x.message);}} // visit report HTML form (link from WhatsApp step 3)
- return jsonApi_({ok:true,message:'Sales Growth JSON API',version:16});} // 16 = edit a visit from Visit Review, daily limit on overdue visit reminders
+ return jsonApi_({ok:true,message:'Sales Growth JSON API',version:17});} // 17 = Sale Person copied from NBD Enquiry into Offer FMS
 let ME_=null; // logged-in user for the current request
 function doPost(e){try{
  const p=JSON.parse(e.postData.contents);
@@ -348,10 +348,11 @@ function nbdOfferHandoff_(v){const s=ss_().getSheetByName('Offer Fms');if(!s)thr
  const enq=String(v[1]).trim();if(!enq)throw Error('Enquiry No. missing');
  const isOffer=/^make(re)?offer$/.test(normH_(v[36])),stageVal=isOffer?String(v[36]).trim():'Make Offer',firm=String(v[3]||'').trim(),party=direct_safe_(String(v[8]||'').trim());let offerNo=String(v[20]||'').trim();
  const found=findRowBy_(s,h._row,col.enq,enq);
- if(found>0){setCells_(s,found,[[col.firm,firm],[col.party,party],[col.stage,isOffer?stageVal:''],[col.offer,offerNo?direct_safe_(offerNo):'']]);return {row:found,updated:true};}
+ const spCol=col_(h,'saleperson','salesperson'),sp=direct_safe_(String(v[7]||'').trim()); // Sale Person = sales person of the NBD enquiry; a name already there is kept
+ if(found>0){setCells_(s,found,[[col.firm,firm],[col.party,party],[col.stage,isOffer?stageVal:''],[col.offer,offerNo?direct_safe_(offerNo):''],[spCol&&!String(s.getRange(found,spCol).getDisplayValue()).trim()?spCol:0,sp]]);return {row:found,updated:true};}
  const oc=DIRECT_SCHEMA['Offer Fms'];if(!offerNo&&oc.seq)offerNo=oc.seq+'-'+String(direct_maxSeq_(s,oc)+1).padStart(oc.seqPad||0,'0');
  const row=Math.max(h._row+1,s.getLastRow()+1);
- setCells_(s,row,[[col.ts,new Date()],[col.enq,direct_safe_(enq)],[col.firm,firm],[col.party,party],[col.stage,stageVal],[col.offer,direct_safe_(offerNo)]]);
+ setCells_(s,row,[[col.ts,new Date()],[col.enq,direct_safe_(enq)],[col.firm,firm],[col.party,party],[col.stage,stageVal],[col.offer,direct_safe_(offerNo)],[spCol,sp]]);
  setPlannedFormulas_('Offer Fms',s,row);return {row,created:true,offerNo};}
 function nbdAfterCall_(p,res){const c=DIRECT_SCHEMA['Nbd Enquiry'],s=direct_sheet_('Nbd Enquiry'),r=s.getRange(res.row,1,1,c.width),v=r.getDisplayValues()[0],raw=r.getValues()[0];
  const tsl=String(v[35]).trim().toLowerCase(),st=normH_(v[36]);const closing=['no','order received'].includes(tsl);
