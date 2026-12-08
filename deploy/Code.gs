@@ -8,17 +8,17 @@ function jsonApi_(data){return ContentService.createTextOutput(JSON.stringify(da
 function doGet(e){const q=(e&&e.parameter)||{};
  if(q['hub.mode']==='subscribe')return ContentService.createTextOutput(q['hub.verify_token']===waVerify_()?String(q['hub.challenge']||''):'forbidden'); // Meta webhook verification
  if(q.visit){try{return vfHtml_(q);}catch(x){console.log('Visit form page failed: '+x.message);return ContentService.createTextOutput('Visit form error: '+x.message);}} // visit report HTML form (link from WhatsApp step 3)
- return jsonApi_({ok:true,message:'Sales Growth JSON API',version:17});} // 17 = Sale Person copied from NBD Enquiry into Offer FMS
+ return jsonApi_({ok:true,message:'Sales Growth JSON API',version:23});} // 23 = Admin can edit a saved record; visit report photo: wrong year fixed
 let ME_=null; // logged-in user for the current request
 function doPost(e){try{
  const p=JSON.parse(e.postData.contents);
  if(p&&p.object==='whatsapp_business_account'){try{waWebhook_(p);}catch(x){console.log('WhatsApp webhook failed: '+x.message);}return jsonApi_({ok:true});} // button replies from salesmen
  const open={authStatus,login,setupFirstAdmin,googleLogin,visitFormGet,visitFormSubmit,offerMailPush};
  if(Object.prototype.hasOwnProperty.call(open,p.action))return jsonApi_({ok:true,data:open[p.action](p.payload)});
- const actions={me,originalHealth,originalList,originalSave,uploadFile,masterData,usersList,userSave,callHistory,aiAsk,waVisit,waFieldVisit,checklistData,masterAdd,o2cWeekly,offerMails,visitEdit};
+ const actions={adminEdit,me,originalHealth,originalList,originalSave,uploadFile,masterData,usersList,userSave,callHistory,aiAsk,waVisit,waFieldVisit,checklistData,masterAdd,o2cWeekly,offerMails,visitEdit};
  if(!Object.prototype.hasOwnProperty.call(actions,p.action))throw Error('Unknown API action');
  ME_=session_(p.token);
- if((p.action==='usersList'||p.action==='userSave')&&ME_.role!=='Admin')throw Error('Admin access required');
+ if((p.action==='usersList'||p.action==='userSave'||p.action==='adminEdit')&&ME_.role!=='Admin')throw Error('Admin access required');
  if((p.action==='originalList'||p.action==='originalSave'||p.action==='visitEdit')&&!canSheet_(p.payload&&p.payload.sheet))throw Error('You do not have access to this module');
  if(p.action==='aiAsk'&&!canSheet_('AI Assistant'))throw Error('You do not have access to the AI Assistant');
  if(p.action==='callHistory'&&!canSheet_('Nbd Enquiry')&&!canSheet_('Nbd Call Tracker')&&!canSheet_('Campaign')&&!canSheet_('Followup for Shutdown'))throw Error('You do not have access to this module');
@@ -30,11 +30,11 @@ function doPost(e){try{
 function sessionKey_(){const pr=PropertiesService.getScriptProperties();let k=pr.getProperty('SESSION_KEY');if(!k){k=Utilities.getUuid()+Utilities.getUuid();pr.setProperty('SESSION_KEY',k);}return k;}
 function sign_(s){return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(s,sessionKey_()));}
 function findUser_(username){const s=login_(),last=s.getLastRow();if(last<2)return null;const m=loginMap_(s),v=s.getRange(2,1,last-1,Math.max(9,s.getLastColumn())).getValues();const r=v.find(x=>String(x[0]).trim().toLowerCase()===String(username||'').trim().toLowerCase());return r?userOf_(r,m):null;}
-function userOf_(r,m){return {username:String(r[0]).trim().toLowerCase(),hash:String(r[1]),name:String(r[2]),role:r[3]==='Admin'?'Admin':'User',modules:String(r[4]||''),active:String(r[5]).toLowerCase()!=='false',firms:String(r[m.firms-1]||'').trim(),email:String(r[m.email-1]||'').trim().toLowerCase(),salesPerson:String(r[m.person-1]||'').trim(),photo:photoUrl_(r[m.photo-1])};}
+function userOf_(r,m){return {username:String(r[0]).trim().toLowerCase(),hash:String(r[1]),name:String(r[2]),role:r[3]==='Admin'?'Admin':'User',modules:String(r[4]||''),active:String(r[5]).toLowerCase()!=='false',firms:String(r[m.firms-1]||'').trim(),email:String(r[m.email-1]||'').trim().toLowerCase(),salesPerson:String(r[m.person-1]||'').trim(),photo:photoUrl_(r[m.photo-1]),wa:String(r[m.wa-1]||'').trim()};}
 // Login sheet columns Firms / Email / Profile Url are found by their header (so inserting a column in the sheet cannot break anything); a missing one is added at the end
 let LOGIN_MAP_=null;
 function loginMap_(s){if(LOGIN_MAP_)return LOGIN_MAP_;const h=s.getRange(1,1,1,Math.max(s.getLastColumn(),LOGIN_HEADERS.length)).getDisplayValues()[0].map(x=>normH_(x)),m={};let used=h.reduce((a,x,i)=>x?i+1:a,0);
- [['firms','Firms',['firms']],['email','Email',['email','gmail']],['photo','Profile Url',['profileurl','profilephoto','photourl','photo','profilepicture','profileimage']],['person','Sales Person',['salesperson','salespersonname']]].forEach(([k,t,alt])=>{let i=h.findIndex(x=>alt.indexOf(x)>=0);
+ [['firms','Firms',['firms']],['email','Email',['email','gmail']],['photo','Profile Url',['profileurl','profilephoto','photourl','photo','profilepicture','profileimage']],['person','Sales Person',['salesperson','salespersonname']],['wa','WhatsApp Number',['whatsappnumber','whatsappno','whatsapp']]].forEach(([k,t,alt])=>{let i=h.findIndex(x=>alt.indexOf(x)>=0);
   if(i<0){used++;if(used>s.getMaxColumns())s.insertColumnsAfter(s.getMaxColumns(),used-s.getMaxColumns());s.getRange(1,used).setValue(t).setFontWeight('bold').setBackground('#2f9e6b').setFontColor('#ffffff');i=used-1;h[i]=normH_(t);}m[k]=i+1;});LOGIN_MAP_=m;return m;}
 // Drive link / file id -> picture address that works in an <img> (the file must be shared as "Anyone with the link")
 function photoUrl_(x){const u=String(x||'').trim();if(!u)return '';const m=u.match(/\/d\/([\w-]{20,})/)||u.match(/[?&]id=([\w-]{20,})/)||u.match(/^([\w-]{25,})$/);if(m)return 'https://drive.google.com/thumbnail?id='+m[1]+'&sz=w256';return /^https:\/\//i.test(u)?u:'';}
@@ -237,6 +237,24 @@ function visitEdit(p){const cols=p&&VISIT_EDIT_[p.sheet];if(!cols)throw Error('T
    writes[col]=direct_safe_(v);});
   if(!Object.keys(writes).length)throw Error('Nothing changed');
   if(p.sheet===VISIT_.sheet&&writes[remark]!==undefined)writes[VX_.mgr]=writes[remark]; // Manager Remarks column follows Remark
+  Object.keys(writes).forEach(k=>s.getRange(row,Number(k)).setValue(writes[k]));SpreadsheetApp.flush();return {row,id:current[c.id-1]};}finally{lock.releaseLock();}}
+
+// ---- Admin correction of a saved record (Edit in every module table). Only data-entry columns: never the ID, Timestamp,
+// history, Actual / Delay or formula cells. Only the changed cells are written and no automation is triggered.
+function adminCols_(c){const skip=[c.id,c.timestamp].concat(c.history||[]);return Array.from(new Set(c.stages.reduce((a,x)=>a.concat(x.fields),[]))).filter(k=>skip.indexOf(k)<0);}
+function adminEdit(p){if(!ME_||ME_.role!=='Admin')throw Error('Admin access required');if(!p||!Object.prototype.hasOwnProperty.call(DIRECT_SCHEMA,p.sheet)||p.sheet==='Nbd Call Tracker')throw Error('This record cannot be edited');
+ const lock=LockService.getScriptLock();lock.waitLock(30000);try{const c=DIRECT_SCHEMA[p.sheet],s=direct_sheet_(p.sheet),row=Number(p.row),cols=adminCols_(c);
+  if(!Number.isInteger(row)||row<=c.header||row>s.getLastRow())throw Error('Invalid row');
+  const range=s.getRange(row,1,1,c.width),current=range.getDisplayValues()[0],formulas=range.getFormulas()[0],top=topFormulas_(p.sheet,s);
+  if(!current[c.id-1]||direct_rev_(c,current)!==p.revision)throw Error('Record changed; refresh and retry');
+  const writes={};Object.keys(p.fields||{}).forEach(k=>{const col=Number(k),v=String(p.fields[k]==null?'':p.fields[k]).trim();
+   if(cols.indexOf(col)<0)throw Error('Field not allowed: '+k);
+   if(v===current[col-1].trim())return;
+   if(!v&&c.required.indexOf(col)>=0)throw Error(c.headers[col-1]+' cannot be blank');
+   if(formulas[col-1]||fx_(p.sheet,col)||spilled_(top,col))throw Error(c.headers[col-1]+' is filled by a sheet formula');
+   writes[col]=direct_safe_(v);});
+  if(!Object.keys(writes).length)throw Error('Nothing changed');
+  if(p.sheet===VISIT_.sheet&&writes[21]!==undefined)writes[VX_.mgr]=writes[21]; // Manager Remarks column follows Remark
   Object.keys(writes).forEach(k=>s.getRange(row,Number(k)).setValue(writes[k]));SpreadsheetApp.flush();return {row,id:current[c.id-1]};}finally{lock.releaseLock();}}
 
 // ---- KYC -> Customer Visit automation --------------------------------------
@@ -442,7 +460,13 @@ function aiRange_(a){const f=a.from?Date.parse(a.from+'T00:00:00+05:30'):-Infini
 function aiIn_(x,rg){const t=x instanceof Date?x.getTime():Date.parse(x);return !isNaN(t)&&t>=rg.f&&t<=rg.t;}
 function aiTsCol_(c){if(c.timestamp)return c.timestamp-1;const i=c.headers.findIndex(h=>/^(timestamp|timestamps|time stamp|date & time|enquiry date)$/i.test(String(h).trim()));return i<0?null:i;}
 function aiRunTool_(name,a){a=a||{};const lim=(x,d,m)=>Math.max(1,Math.min(m,Number(x)||d));
- const pick=a.module?aiSheets_().filter(n=>aiLc_(n)===aiLc_(a.module)):aiSheets_();
+ if(a.sales_person&&ME_&&ME_.role==='Admin'&&['admin','me','my','mere','mera',aiLc_(ME_.name),aiLc_(ME_.username)].includes(aiLc_(a.sales_person)))delete a.sales_person; // admin's "my" = everyone
+ const one=x=>aiLc_(x).replace(/s$/,''),pick=a.module?aiSheets_().filter(n=>one(n)===one(a.module)):aiSheets_(); // "Leads" = module "Lead"
+ if(name==='visit_plan')return aiVisits_(a);
+ if(name==='team_directory')return aiTeam_(a);
+ if(name==='offer_mails'){if(!canSheet_('Dashboard')||myPersons_())return {error:'The offer mail report is not available for this login'};const rg=aiRange_(a),all=offerMails(),list=all.mails.filter(m=>aiIn_(m.at,rg));
+  const byId=all.boxes.map(b=>{const t=all.sync&&all.sync[b];return {mail_id:b,count:list.filter(m=>m.box===b).length,last_checked:t?Utilities.formatDate(new Date(t),CFG.tz,'dd/MM/yyyy HH:mm'):'never'};});
+  return {from:a.from||'all (last 180 days)',to:a.to||'today',total:list.length,count_by_mail_id:byId,mails:list.slice(0,50).map(m=>({sent_at:Utilities.formatDate(new Date(m.at),CFG.tz,'dd/MM/yyyy HH:mm'),from_mail_id:m.box,to:m.to,party:m.party,subject:m.subject}))};}
  if(name==='overview'){return pick.map(n=>{const rows=aiRows_(n),steps={};rows.forEach(r=>aiPending_(n,r).forEach(p=>{const k=steps[p.step]||(steps[p.step]={pending:0,overdue:0});k.pending++;if(p.overdue)k.overdue++;}));return {module:n,total_records:rows.length,pending_by_step:steps};});}
  if(name==='pending_tasks'){const out=[];pick.forEach(n=>aiRows_(n).forEach(r=>{const b=aiBrief_(n,r);if(a.sales_person&&aiLc_(b.sales_person).indexOf(aiLc_(a.sales_person))<0)return;if(a.party&&aiLc_(b.party).indexOf(aiLc_(a.party))<0)return;aiPending_(n,r).forEach(p=>{if(a.overdue_only&&!p.overdue)return;if(a.step&&aiLc_(p.step).indexOf(aiLc_(a.step))<0)return;out.push(Object.assign({},b,p));});}));
   out.sort((x,y)=>(y.overdue-x.overdue)||((Date.parse(x.due)||9e15)-(Date.parse(y.due)||9e15)));return {total:out.length,tasks:out.slice(0,lim(a.limit,30,100))};}
@@ -461,7 +485,15 @@ function aiRunTool_(name,a){a=a||{};const lim=(x,d,m)=>Math.max(1,Math.min(m,Num
  if(/^o2c_/.test(name))return o2cTool_(name,a);
  if(name==='checklist_tasks')return ckTool_(a);
  return {error:'unknown tool '+name};}
+// visits planned or done in a date range (default today): Customer Visit + Field Visit
+function aiVisits_(a){const day=x=>{const t=Date.parse(x);return isNaN(t)?'':Utilities.formatDate(new Date(t),CFG.tz,'yyyy-MM-dd');},from=a.from||day(new Date().toISOString()),to=a.to||from,who=aiLc_(a.sales_person),hit=x=>Boolean(x)&&x>=from&&x<=to,out=[];
+ [{n:VISIT_.sheet,planned:VISIT_.planned,actual:VISIT_.actual,party:VISIT_.party,person:VISIT_.person,loc:VF_.loc},{n:FV_.sheet,planned:FV_.planned,actual:FV_.actual,party:FV_.party,person:FV_.person,loc:14}].forEach(c=>{if(!canSheet_(c.n))return;
+  aiRows_(c.n).forEach(r=>{const v=r.values,person=String(v[c.person-1]||'').trim();if(who&&aiLc_(person).indexOf(who)<0)return;const planned=day((r.planned&&r.planned[c.planned])||v[c.planned-1]),done=day(v[c.actual-1]);if(!hit(planned)&&!hit(done))return;
+   out.push({module:c.n,id:v[1],party:v[c.party-1],sales_person:person,planned_date:planned,status:v[c.actual-1]?'Done':'Pending',done_date:done,location:v[c.loc-1]||''});});});
+ return {from,to,total:out.length,visits:out.slice(0,60)};}
 const AI_TOOLS=[
+ {type:'function',function:{name:'visit_plan',description:'Visits planned or completed in a date range (marketing visits and field visits) with party, sales person, status and location. Use for "aaj kis ka visit kahan hai", "X ka visit". Dates YYYY-MM-DD, default today.',parameters:{type:'object',properties:{sales_person:{type:'string'},from:{type:'string'},to:{type:'string'}}}}},
+ {type:'function',function:{name:'offer_mails',description:'Offer / quotation mails sent by the sales coordinators: when, to whom, from which mail ID, subject, and the count of each mail ID (count_by_mail_id). Use for "kisko offer gaya", "kis mail id se", "kitne offer gaye". Always pass from and to when the user names a period. Dates YYYY-MM-DD (IST).',parameters:{type:'object',properties:{from:{type:'string'},to:{type:'string'}}}}},
  {type:'function',function:{name:'overview',description:'Counts per module: total records and pending / overdue work per step. Use for "how many", "summary", "status of the business".',parameters:{type:'object',properties:{module:{type:'string',description:'Optional exact module name'}}}}},
  {type:'function',function:{name:'pending_tasks',description:'List pending work items (planned but not done), overdue first. Filter by module, sales person, party, step or overdue only.',parameters:{type:'object',properties:{module:{type:'string'},sales_person:{type:'string'},party:{type:'string'},step:{type:'string'},overdue_only:{type:'boolean'},limit:{type:'integer'}}}}},
  {type:'function',function:{name:'search_records',description:'Find records containing a text (ID like LE-12 / NBD-.. / Kyc-.., party, product, person...). Returns the filled fields.',parameters:{type:'object',properties:{text:{type:'string'},module:{type:'string'},limit:{type:'integer'}},required:['text']}}},
@@ -472,8 +504,11 @@ const AI_TOOLS=[
 function aiSystem_(){const now=new Date(),iso=Utilities.formatDate(now,CFG.tz,'yyyy-MM-dd'),dow=Number(Utilities.formatDate(now,CFG.tz,'u')),mon=Utilities.formatDate(new Date(now.getTime()-(dow-1)*86400000),CFG.tz,'yyyy-MM-dd'),m1=Utilities.formatDate(now,CFG.tz,'yyyy-MM')+'-01';const mods=aiSheets_().map(n=>n+' ('+DIRECT_SCHEMA[n].stages.map(s=>s.name).join(' > ')+')').join('; ');
  return 'You are the AI Assistant of the "Sales Growth" sales-management app of a refractory company. Today is '+Utilities.formatDate(new Date(),CFG.tz,'EEEE dd MMM yyyy, HH:mm')+' (IST). '
  +'User: '+(ME_?(ME_.name||ME_.username)+' ('+ME_.role+')':'unknown')+'. Modules this user can see, with their steps: '+mods+'. '
- +'Date facts: today = '+iso+', yesterday (kal) = '+Utilities.formatDate(new Date(now.getTime()-86400000),CFG.tz,'yyyy-MM-dd')+', this week = '+mon+' to '+iso+' (Monday start), this month = '+m1+' to '+iso+'. '
- +'Which tool: new leads/enquiries/offers/visits in a period -> records_by_date; orders won -> orders_received; open / overdue work -> pending_tasks; totals -> overview; one customer -> customer_profile; a specific ID or text -> search_records; NBD call notes -> call_history. Never use pending_tasks to count new enquiries or orders. '
+ +'Date facts: today = '+iso+', yesterday (kal) = '+Utilities.formatDate(new Date(now.getTime()-86400000),CFG.tz,'yyyy-MM-dd')+', this week = '+mon+' to '+iso+' (Monday start), this month = '+m1+' to '+iso+', last week (pichhla hafta) = '+Utilities.formatDate(new Date(now.getTime()-(dow+6)*86400000),CFG.tz,'yyyy-MM-dd')+' to '+Utilities.formatDate(new Date(now.getTime()-dow*86400000),CFG.tz,'yyyy-MM-dd')+' (Monday to Sunday). "last N days" / "pichhle N din" = N days ending today (last 2 days = '+Utilities.formatDate(new Date(now.getTime()-86400000),CFG.tz,'yyyy-MM-dd')+' to '+iso+'). '
+ +'Which tool: new leads/enquiries/offers/visits in a period -> records_by_date; orders won -> orders_received; open / overdue work -> pending_tasks; totals -> overview; one customer -> customer_profile; a specific ID or text -> search_records; NBD call notes -> call_history. Never use pending_tasks to count new enquiries or orders. Where a sales person is / their visits on a day -> visit_plan; offers mailed and from which mail ID -> offer_mails; mail ID / number of our own team member -> team_directory (Admin only). '
+ +(ME_&&ME_.role==='Admin'?'This user is the Admin: "mere" / "my" means the whole company, so do not filter by sales_person unless another person is named. ':'')
+ +'For offer mail counts per mail ID use only count_by_mail_id; total is both IDs together. State the dates you counted. '
+ +'When a tool returns total, state that number as the count (the rows may be only a part of it); do not pass a small limit unless the user asks for one. '
  +'Rules: always use the tools to get real data before answering - never invent data. Write record IDs exactly as stored (e.g. LE-12, NBD-015, VIS-003) so the app can link them, and dates as dd/mm/yyyy. '
  +'Style: reply in the user language (Hinglish is fine). Start with a one-line answer in bold. For 3+ records use a markdown table (columns like ID | Party | Sales person | Date | Status) instead of long bullet lists; when the user asks for a list, show EVERY row the tool returned (never cut it to a few rows) and state the exact total count first; never repeat field labels per record. Keep it short, no filler, end with at most one helpful follow-up suggestion. '
  +'You can only read data. If the user wants to change something, tell them which module and step to open in the app. '
@@ -483,7 +518,12 @@ function aiSystem_(){const now=new Date(),iso=Utilities.formatDate(now,CFG.tz,'y
  +'Questions about "orders", "PO", "DO", "dispatch", "bill", "invoice", "pending qty", "return" mean Order to Collection; orders_received is only for orders won from CRR / NBD enquiries. "kal" = yesterday, "aaj" = today. Write DO numbers exactly (DO-778). Bill value is qty x order rate (basic, before GST) - say so. UNITS: always write the unit next to every qty (e.g. 455.57 MT, 5040 PCS); NEVER add quantities of different units together - give one total per unit (use the *_by_unit fields). Payment against bills is not tracked there - say so if asked about outstanding / collection.':'')
  +(canSheet_(CK_.module)?' CHECKLIST & DELEGATION: tasks given to sales persons (recurring checklist + one-time delegation). Use checklist_tasks for questions like "Ajay ke pending checklist", "overdue delegation", "kis sales person ke kitne task pending". This data is read-only; tasks are completed in the Sales Check List app.':'');}
 // Tools offered to the model: the Order to Collection tools only for users with that module (and when it is connected)
-function aiTools_(){let t=o2cOn_()?AI_TOOLS.concat(O2C_TOOLS):AI_TOOLS;if(canSheet_(CK_.module))t=t.concat([CK_TOOL]);return t;}
+function aiTools_(){let t=o2cOn_()?AI_TOOLS.concat(O2C_TOOLS):AI_TOOLS;if(canSheet_(CK_.module))t=t.concat([CK_TOOL]);if(ME_&&ME_.role==='Admin')t=t.concat([TEAM_TOOL_]);return t;}
+// app users for the Admin only. The password and username are never returned.
+const TEAM_TOOL_={type:'function',function:{name:'team_directory',description:'Our own team (app users): name, role, mail ID, sales person name and WhatsApp number. Use for "X ka mail id / number". Not for customers.',parameters:{type:'object',properties:{name:{type:'string'}}}}};
+function aiTeam_(a){if(!ME_||ME_.role!=='Admin')return {error:'Only the Admin can see team details'};const s=login_(),last=s.getLastRow(),q=aiLc_(a.name);if(last<2)return {found:0,team:[]};const m=loginMap_(s);
+ const team=s.getRange(2,1,last-1,Math.max(9,s.getLastColumn())).getValues().filter(r=>String(r[0]).trim()).map(r=>userOf_(r,m)).filter(u=>!q||aiLc_(u.name+' '+u.salesPerson).indexOf(q)>=0).map(u=>({name:u.name,role:u.role,mail_id:u.email,sales_person:u.salesPerson,whatsapp:u.wa,active:u.active}));
+ return {found:team.length,team};}
 
 // ==== Order to Collection (Supabase project "New_Order_To_Collection") - READ ONLY ==================
 // Setup: Apps Script > Project Settings > Script Properties - the same two values as the O2C app .env:
@@ -671,7 +711,7 @@ function aiCall_(key,model,messages){const r=UrlFetchApp.fetch('https://api.open
 function aiAsk(p){const key=aiProp_('OPENAI_API_KEY');if(!key)throw Error('AI Assistant is not set up yet ('+aiWhere_()+'). Script properties: '+aiPropNames_()+'. Put the OpenAI key in the Value of OPENAI_API_KEY and click Save.');
  const model=aiProp_('OPENAI_MODEL')||'gpt-4o-mini';const q=String(p&&p.question||'').trim();if(!q)throw Error('Type a question');if(q.length>2000)throw Error('Question is too long (max 2000 characters)');
  const hist=Array.isArray(p.history)?p.history.slice(-10).filter(m=>m&&(m.role==='user'||m.role==='assistant')&&typeof m.content==='string').map(m=>({role:m.role,content:m.content.slice(0,4000)})):[];
- const messages=[{role:'system',content:aiSystem_()}].concat(hist,[{role:'user',content:q}]);
+ const messages=[{role:'system',content:aiSystem_()+(p.channel==='whatsapp'?WA_STYLE_:'')}].concat(hist,[{role:'user',content:q}]);
  for(let round=0;round<6;round++){const res=aiCall_(key,model,messages);const msg=res.choices&&res.choices[0]&&res.choices[0].message;if(!msg)throw Error('AI returned no answer');
   if(msg.tool_calls&&msg.tool_calls.length){messages.push(msg);msg.tool_calls.forEach(tc=>{let out;try{out=aiRunTool_(tc.function.name,JSON.parse(tc.function.arguments||'{}'));}catch(e){out={error:e.message};}let txt=JSON.stringify(out);if(txt.length>40000)txt=txt.slice(0,40000)+'...(truncated)';messages.push({role:'tool',tool_call_id:tc.id,content:txt});});continue;}
   return {answer:String(msg.content||'').trim(),model:model};}
@@ -750,7 +790,7 @@ function waSentToday_(visitNo,type){const s=ss_().getSheetByName(WA_LOG_SHEET);i
 function waPost_(payload){const c=waCfg_();if(!c.token||!c.phone)throw Error('WhatsApp is not set up yet. Ask the administrator to fill WA_TOKEN and WA_PHONE_ID in the "'+WA_SETUP_SHEET+'" sheet.');if(/e\+/i.test(c.phone))throw Error('WA_PHONE_ID shows as '+c.phone+'. In the "'+WA_SETUP_SHEET+'" sheet set column B to Format > Number > Plain text and paste the ID again.');if(!/^[0-9]{10,20}$/.test(c.phone)||(/^91[0-9]{10}$/.test(c.phone)))throw Error('WA_PHONE_ID looks like a phone number. Put the Phone number ID from Meta (WhatsApp > API Setup, about 15-16 digits, no spaces), not the mobile number.');
  const r=UrlFetchApp.fetch('https://graph.facebook.com/v21.0/'+encodeURIComponent(c.phone)+'/messages',{method:'post',contentType:'application/json',headers:{Authorization:'Bearer '+c.token},payload:JSON.stringify(payload),muteHttpExceptions:true});
  let body={};try{body=JSON.parse(r.getContentText()||'{}');}catch(e){}if(r.getResponseCode()!==200)throw Error('WhatsApp error ('+r.getResponseCode()+'): '+((body.error&&(body.error.error_user_msg||body.error.message))||'unknown'));
- return (body.messages&&body.messages[0]&&body.messages[0].id)||'';}
+ const id=(body.messages&&body.messages[0]&&body.messages[0].id)||'';if(payload.to)waChatLog_(payload.to,'Out',payload.type,waMsgText_(payload),id);return id;}
 // buttons = payloads for the quick-reply buttons (index 0, 1, ...), sent back to the webhook when pressed
 function waTemplate_(to,params,buttons,name){const c=waCfg_();const comps=[{type:'body',parameters:params.map(t=>({type:'text',text:String(t||'-').replace(/[\n\t]+/g,' ').replace(/ {4,}/g,'   ').slice(0,900)||'-'}))}];
  if(buttons&&waOn_('WA_BUTTONS'))buttons.forEach((pl,i)=>comps.push({type:'button',sub_type:'quick_reply',index:String(i),parameters:[{type:'payload',payload:String(pl).slice(0,250)}]}));
@@ -915,10 +955,17 @@ function visitComplete_(x,fields,o){const miss=visitMissing_(x);if(miss.length)t
  const sv=res.nextVisit,thanked=waThanks_(x,o.met,o.mobile);
  return {next:sv&&sv.next||null,nextId:sv&&sv.row?String(x.s.getRange(sv.row,VISIT_.id).getDisplayValue()):'',thanked};}
 function visitMissing_(x){return [!String(x.v[VF_.loc-1]).trim()?'location':'',!String(x.v[VF_.photo-1]).trim()?'gate pass photo':''].filter(Boolean);}
+// a date read from a handwritten report: the year is often misread (2026 -> 2020). A date outside minDay..maxDay (days from today)
+// is tried again with last / this / next year; '' when none fits.
+function vrFixDay_(text,minDay,maxDay){const iso=vrDayIso_(text);if(!iso)return '';const day=n=>Utilities.formatDate(new Date(Date.now()+n*86400000),CFG.tz,'yyyy-MM-dd'),lo=day(minDay),hi=day(maxDay),y=Number(day(0).slice(0,4));
+ return [iso].concat([y,y-1,y+1].map(n=>n+iso.slice(4))).find(d=>d>=lo&&d<=hi)||'';}
+const vrShow_=iso=>iso.split('-').reverse().join('/');
 function vrSave_(x,rep){const f=rep.f||{},col={met:VF_.met,desig:VF_.desig,req:VF_.req,factory:VF_.factory,vendor:VF_.vendor,remarks:VF_.remarks,mobile:VX_.mobile},fields={};
  Object.keys(col).forEach(k=>{if(f[k])fields[col[k]]=f[k];});
- if(vrPot_(f.potential))fields[VX_.potential]=vrPot_(f.potential);if(vrDayIso_(f.next))fields[VX_.next]=vrDayIso_(f.next);
- fields[VF_.date]=/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(f.date||'')?f.date:Utilities.formatDate(new Date(),CFG.tz,'dd/MM/yyyy');
+ // visit date: within the last 30 days, else today. Next visit: from today up to a year, else the KYC frequency decides.
+ f.date=vrShow_(vrFixDay_(f.date,-30,0)||Utilities.formatDate(new Date(),CFG.tz,'yyyy-MM-dd'));const next=vrFixDay_(f.next,0,366);if(next)f.next=vrShow_(next);else delete f.next;
+ if(vrPot_(f.potential))fields[VX_.potential]=vrPot_(f.potential);if(next)fields[VX_.next]=next;
+ fields[VF_.date]=f.date;
  return visitComplete_(x,fields,{method:'WhatsApp - Report Photo',pics:rep.pics||[],met:f.met,mobile:f.mobile});}
 // thank-you WhatsApp to the customer (approved template in WA_THANKS_TEMPLATE: {{1}} customer name, {{2}} sales person). Never blocks saving.
 function waThanks_(x,name,mobile){const tpl=String(waGet_('WA_THANKS_TEMPLATE')||'').trim();if(!tpl||!waReady_())return '';
@@ -948,13 +995,48 @@ function waNextStep_(from,visitNo,say,log){const x=waVisitRow_(visitNo);if(!x)re
   say(visitDoneMsg_(x,visitNo,{met:pend.fields[VF_.met],date:pend.fields[VF_.date],vendor:pend.fields[VF_.vendor],req:pend.fields[VF_.req],potential:pend.fields[VX_.potential]},r));return;}
  waSess_(from,{visit:visitNo,step:'form'});
  say('✅ Gate Pass photo save ho gayi.\n\nStep 3/3 📝 Ab *Plant Visit Report* ke *dono page ki photo* bhejiye (ek saath bhej sakte hain). Page 2 milte hi visit complete ho jaayega.\n\nReport nahi hai? Ye form bhariye:\n'+vfLink_(visitNo));}
+// ==== WhatsApp chatbot: a registered user asks about their data in a normal text message ====================
+// Who may ask: Login sheet column "WhatsApp Number". The answer follows that user's app access (Admin = all,
+// others = only their "Sales Person" records). Unknown numbers get no reply from the chatbot.
+const WA_CHAT_SHEET='WhatsApp Chat Log',WA_CHAT_PER_HOUR=30;
+const WA_STYLE_=' THIS CHAT IS ON WHATSAPP (this replaces the table and button rules above): never use markdown tables or headings; write one short line per record like "LE-12 · Party · 05/12/2026 · Pending"; use *single asterisks* for bold; show at most 20 records, then give the total and say the rest is in the app. There are no PDF / Excel buttons here.';
+// text of an incoming message or an outgoing payload, for the chat log
+function waMsgText_(m){if(m.text)return m.text.body;if(m.template)return 'Template '+m.template.name+': '+(m.template.components||[]).reduce((a,c)=>a.concat((c.parameters||[]).map(x=>x.text||x.payload||'')),[]).filter(Boolean).join(' | ');
+ if(m.button)return m.button.text;const i=m.interactive;if(i){const r=i.button_reply||i.list_reply;return r?r.title:(i.body&&i.body.text)||'';}
+ if(m.location)return m.location.latitude+','+m.location.longitude;const f=m.image||m.document||m.video||m.audio;return f?(f.caption||f.filename||''):'';}
+function waChatLog_(num,dir,type,text,id){try{const ss=ss_();let s=ss.getSheetByName(WA_CHAT_SHEET);
+  if(!s){s=ss.insertSheet(WA_CHAT_SHEET);s.getRange('B:B').setNumberFormat('@');s.getRange(1,1,1,6).setValues([['Timestamp','WhatsApp Number','Direction','Type','Message','Message ID']]).setFontWeight('bold').setBackground('#2f9e6b').setFontColor('#ffffff');s.setFrozenRows(1);}
+  s.appendRow([new Date(),String(num||''),dir,String(type||''),direct_safe_(String(text||'').slice(0,5000)),String(id||'')]);}catch(e){console.log('Chat log failed: '+e.message);}}
+// number -> active user. One user may have several numbers (comma list). A number written on two users is refused, so nobody can get another person's data.
+function waUser_(num){const s=login_(),last=s.getLastRow();if(!num||last<2)return null;const m=loginMap_(s),hit=s.getRange(2,1,last-1,Math.max(9,s.getLastColumn())).getValues().filter(r=>String(r[0]).trim()&&String(r[m.wa-1]).split(/[,;\/\n]+/).some(x=>waNum_(x)===num));
+ if(hit.length!==1)return null;const u=userOf_(hit[0],m);return u.active?u:null;}
+function waFormat_(t){return String(t||'').split('\n').filter(l=>!/^\s*\|?[\s:|-]*-{3}[\s:|-]*$/.test(l)).map(l=>/^\s*\|.*\|\s*$/.test(l)?l.trim().slice(1,-1).split('|').map(x=>x.trim()).join(' · '):l).join('\n').replace(/\*\*(.+?)\*\*/g,'*$1*').replace(/^#{1,6}\s*(.+)$/gm,'*$1*').trim();}
+// long answers: up to 3 messages, cut at line ends
+function waParts_(t){const out=[];let rest=t;while(rest&&out.length<3){let cut=rest.length;if(cut>3500){cut=rest.lastIndexOf('\n',3500);if(cut<1000)cut=3500;}out.push(rest.slice(0,cut));rest=rest.slice(cut).trim();}if(rest)out[2]+='\n\n… baaki app mein dekhiye.';return out;}
+// true = handled by the chatbot; false = not a registered user (the old behaviour continues)
+function waChat_(from,text,log){const u=waUser_(from);if(!u||!text)return false;
+ const say=t=>{try{waText_(from,t);}catch(e){console.log('WhatsApp text failed: '+e.message);}};
+ const cache=CacheService.getScriptCache(),nKey='waq:'+from,n=Number(cache.get(nKey)||0);if(n>=WA_CHAT_PER_HOUR){if(n===WA_CHAT_PER_HOUR){cache.put(nKey,String(n+1),3600);say('ℹ️ Bahut saare sawaal ho gaye. 1 ghante baad poochiye.');}return true;}cache.put(nKey,String(n+1),3600);
+ ME_=u;MY_ENQ_=null; // MY_ENQ_ belongs to one user
+ try{
+  if(!canSheet_('AI Assistant')){say('ℹ️ Aapke login mein AI Assistant ka access nahi hai. Admin se kahiye.');return true;}
+  if(u.role!=='Admin'&&!myPersons_()){say('ℹ️ Aapke login mein "Sales Person" naam set nahi hai. Admin se set karwaiye.');return true;}
+  const hKey='wah:'+u.username+':'+from;let hist=[];try{hist=JSON.parse(cache.get(hKey)||'[]');}catch(e){}
+  const answer=aiAsk({question:text.slice(0,2000),history:hist,channel:'whatsapp'}).answer;
+  waParts_(waFormat_(answer)||'Koi jawab nahi mila.').forEach(say);
+  try{cache.put(hKey,JSON.stringify(hist.concat([{role:'user',content:text.slice(0,1000)},{role:'assistant',content:answer.slice(0,2000)}]).slice(-6)),21600);}catch(e){}
+ }catch(e){log('','','','Chat failed',e.message);say('⚠️ Abhi jawab nahi de paaye. Thodi der baad dobara poochiye.');}
+ finally{ME_=null;MY_ENQ_=null;}
+ return true;}
 function waWebhook_(p){(p.entry||[]).forEach(en=>(en.changes||[]).forEach(ch=>{const v=ch.value||{};(v.messages||[]).forEach(m=>{try{waIncoming_(m);}catch(e){console.log('WhatsApp reply failed: '+e.message);}});}));}
 function waIncoming_(m){const cache=CacheService.getScriptCache();if(m.id){if(cache.get('wa:'+m.id))return;cache.put('wa:'+m.id,'1',21600);} // Meta may resend the same event
  const from=waNum_(m.from),log=(visit,party,person,status,details)=>waLog_([new Date(),visit||'',party||'',person||'',from,'Reply',status,details||'','whatsapp']),say=t=>{try{waText_(from,t);}catch(e){console.log('WhatsApp text failed: '+e.message);}};
+ waChatLog_(from,'In',m.type,waMsgText_(m),m.id);
  let payload='',title='';
  if(m.type==='button'&&m.button){payload=m.button.payload||'';title=m.button.text||'';}
  else if(m.type==='interactive'&&m.interactive&&(m.interactive.button_reply||m.interactive.list_reply)){const a=m.interactive.button_reply||m.interactive.list_reply;payload=a.id||'';title=a.title||'';}
  const act=String(payload).match(/^(DONE|RESCH)\|(.{1,40})$/);
+ if(m.type==='text'&&!waSess_(from)&&waChat_(from,String((m.text&&m.text.body)||'').trim(),log))return;
  let pre=null;const img=m.type==='image'?m.image:(m.type==='document'&&m.document&&/^image\//.test(m.document.mime_type||'')?m.document:null);
  if(img&&!act){const s0=waSess_(from);if(s0&&s0.step==='form'){try{const md=waMedia_(img.id,'VisitReport-'+s0.visit+'-'+Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd-HHmmss')+'-'+String(img.id).slice(-6));pre={url:md.url,id:md.id};try{pre.rd=vrRead_(md.blob);}catch(e){pre.err=e.message;}}catch(e){pre={err:e.message};}}} // AI read outside the lock
  const lock=LockService.getScriptLock();lock.waitLock(60000);

@@ -29,13 +29,26 @@ const LIST_CACHE=new Map();
 // Last list received per sheet (memory only): a page shows it at once while the fresh one is loading. 'stale' marks it as not yet confirmed.
 const LAST=new Map();
 export function lastList(sheet){const d=LAST.get(sheet);return d?{...d,stale:true}:null}
+// Google rejects some reads when many open the same spreadsheet at once: send at most 4 together, retry rejected ones twice (reads only).
+const BUSY=/Service Spreadsheets (failed|timed out)|too many (times|simultaneous)/i;
+let running=0;const waiting=[];
+async function inTurn(fn){
+  if(running<4)running++;else await new Promise(go=>waiting.push(go));
+  try{return await fn()}finally{const next=waiting.shift();if(next)next();else running--}
+}
+async function listCall(arg){
+  for(let attempt=1;;attempt++){
+    try{return await inTurn(()=>rawCall('originalList',arg))}
+    catch(e){if(attempt>=3||!BUSY.test(e.message))throw e;await new Promise(r=>setTimeout(r,1500*attempt))}
+  }
+}
 export function call(name,arg,{fresh=false}={}){
-  if(name==='originalSave'||name==='visitEdit')LIST_CACHE.clear();
+  if(name==='originalSave'||name==='visitEdit'||name==='adminEdit')LIST_CACHE.clear();
   if(name!=='originalList')return rawCall(name,arg);
   const k=arg&&arg.sheet,hit=LIST_CACHE.get(k);
   if(!fresh&&hit&&Date.now()-hit.t<10000)return hit.p;
   const user=getSession()?.user?.username;
-  const p=rawCall(name,arg).then(d=>{if(d&&getSession()?.user?.username===user)LAST.set(k,d);return d});LIST_CACHE.set(k,{p,t:Date.now()});p.catch(()=>LIST_CACHE.delete(k));return p;
+  const p=listCall(arg).then(d=>{if(d&&getSession()?.user?.username===user)LAST.set(k,d);return d});LIST_CACHE.set(k,{p,t:Date.now()});p.catch(()=>LIST_CACHE.delete(k));return p;
 }
 async function rawCall(name,arg){
   let res,result;
