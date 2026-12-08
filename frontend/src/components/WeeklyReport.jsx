@@ -76,7 +76,7 @@ function build(data,o2c){
  // ---- Offer Fms: one row per offer sent (re-offers add rows). Value = Mgmt Rate x quantities of the enquiry.
  const sent=[];
  O.forEach(r=>{const x=v(r),e=byNo[lc(x[1])],at=pd(x[27]);if(!at)return;
-  const value=e?valueOf(e.qty,x[6]):num(x[6]);
+  const value=txt(x[34])?valueOf(x[34],x[6]):e?valueOf(e.qty,x[6]):num(x[6]);
   const o={type:e?e.type:(/^ENQ/i.test(txt(x[1]))?'CRR':'NBD'),person:canon(x[32])||(e&&e.person)||'',firm:up(x[2])||(e&&e.firm)||'',dept:(e&&e.dept)||'',party:txt(x[3]),offerNo:txt(x[5]),value,at,no:txt(x[1])};
   sent.push(o);if(e&&(!e.sentAt||at>=e.sentAt)){e.offered=true;e.sentAt=at;e.offerNo=o.offerNo;e.value=value}});
  // ---- CRR: one offer (offer no. in "Remarks From Mgmt") can span several product rows
