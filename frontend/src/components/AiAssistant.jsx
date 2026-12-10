@@ -79,6 +79,46 @@ const GROUPS = [
         sub: 'Personalized, ready-to-send message'
       }
     ]
+  },
+  {
+    title: 'Customer Intelligence',
+    items: [
+      {icon:'users',title:'Active Customers',text:'Hamare total active customers kitne hain? Reporting period aur active customer ki data-based definition bhi batao.',sub:'Verified active-customer count and definition',need:['Customer Kyc']},
+      {icon:'plus',title:'New Customers — 90 Days',text:'Last 90 days mein kitne new customers add hue? Customer ko new maan-ne ki definition aur data source clearly batao.',sub:'Recent customer acquisition with source',need:['Customer Kyc','Crr','Nbd Enquiry','Order to Collection']},
+      {icon:'clock',title:'Inactive Customers',text:'Kaun se customers inactive ho gaye hain? Recorded status ya inactivity period ka basis clearly batao.',sub:'Inactive accounts and last activity',need:['Customer Kyc','Customer Visit','Order to Collection']},
+      {icon:'trend',title:'High-potential Customers',text:'Recorded business potential aur sales evidence ke basis par top 20 high-potential customers batao.',sub:'Evidence-backed opportunity ranking',need:['Customer Kyc','Field Visit']},
+      {icon:'refresh',title:'Missing Repeat Orders',text:'Kaun se customers se repeat orders nahi aa rahe? Analysis period aur repeat-order definition clearly batao.',sub:'Customers needing repeat-order focus',need:['Order to Collection']}
+    ]
+  },
+  {
+    title: 'New Customer Growth',
+    items: [
+      {icon:'factory',title:'Segment Opportunities',text:'Recorded plant type, work type aur enquiry data ke basis par kaun se industrial segments mein expansion opportunities hain?',sub:'Industrial segment growth opportunities',need:['Lead','Nbd Enquiry','Field Visit']},
+      {icon:'users',title:'Referral Growth',text:'Existing customers ke referrals se naye customers kaise mil sakte hain? Available customer data ke basis par practical referral plan banao aur unavailable referral data clearly mention karo.',sub:'Practical customer-referral programme',need:['Customer Kyc']},
+      {icon:'alert',title:'Unconverted Enquiries',text:'Kaun se customers ki enquiries order mein convert nahi hui? Customer, enquiry ID, salesperson, status aur pending next action dikhao.',sub:'Open and lost conversion opportunities',need:['Crr','Nbd Enquiry']},
+      {icon:'trend',title:'Next-month Acquisition Plan',text:'Available historical data ke basis par next month ke liye measurable new customer acquisition plan banao.',sub:'Targets, owners and measurable actions',need:['Lead','Customer Kyc','Crr','Nbd Enquiry']},
+      {icon:'factory',title:'Firm-wise Customer Growth',text:'Firm-wise new customer growth compare karo. Reporting period aur new-customer definition clearly batao.',sub:'RKL, PMMPL and other firm comparison',need:['Lead','Crr','Nbd Enquiry','Order to Collection']}
+    ]
+  },
+  {
+    title: 'Sales Analysis',
+    items: [
+      {icon:'trend',title:'Enquiry Conversion',text:'Enquiry-to-order conversion ratio batao. Sirf linked enquiries aur recorded outcomes use karo, aur reporting period mention karo.',sub:'Verified conversion performance',need:['Crr','Nbd Enquiry']},
+      {icon:'users',title:'New-customer Performance',text:'Kaun se salesperson naye customers acquire karne mein best hain? Comparable data, period aur acquisition definition ke saath batao.',sub:'Salesperson-wise acquisition comparison',need:['Lead','Crr','Nbd Enquiry','Order to Collection']},
+      {icon:'tag',title:'Pending Customer Offers',text:'Kaun se customers ka offer pending hai? Offer number, customer, salesperson, current step aur due status dikhao.',sub:'Pending quotation follow-up',need:['Offer Fms']},
+      {icon:'id',title:'Last Order & Visit',text:'Customer-wise last order date aur last visit date batao. Available source aur missing data clearly mark karo.',sub:'Latest customer engagement dates',need:['Customer Visit','Order to Collection']},
+      {icon:'trend',title:'Three-month Sales Trend',text:'Last 3 months ka customer-wise sales trend batao. Order value, period aur source clearly mention karo.',sub:'Customer sales movement and value',need:['Order to Collection']}
+    ]
+  },
+  {
+    title: 'Management Intelligence',
+    items: [
+      {icon:'alert',title:'Today’s Top Priorities',text:'Aaj management ki top 5 priorities kya hain? Har priority ka data evidence, owner aur required action batao.',sub:'Evidence-backed priorities for today'},
+      {icon:'search',title:'Biggest Growth Bottleneck',text:'Available business data ke basis par growth ka sabse bada bottleneck identify karo aur evidence dikhao.',sub:'Primary constraint and supporting evidence'},
+      {icon:'trend',title:'30-day Growth Plan',text:'Next 30 days ka customer growth action plan banao, with owners, weekly targets aur success measures.',sub:'Measurable management action plan'},
+      {icon:'clock',title:'Immediate Customer Focus',text:'Kaun se customers par immediate focus karna chahiye? Overdue follow-up, pending offer, opportunity aur recent activity ke basis par rank karo.',sub:'Customers requiring immediate attention'},
+      {icon:'factory',title:'Firm-wise Growth Performance',text:'Hamari firm-wise growth performance compare karo. Period, metrics, missing values aur comparable basis clearly batao.',sub:'Firm-level performance comparison'}
+    ]
   }
 ];
 
