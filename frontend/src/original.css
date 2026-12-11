@@ -899,6 +899,10 @@ section.ai-page.ai-noside{grid-template-columns:minmax(0,1fr)}
 .wr .wr-t.wr-scroll{overflow:auto;scrollbar-width:thin}
 @media print{.wr .wr-t.wr-scroll{max-height:none!important;overflow:visible!important}}
 
+/* Reports hub + pending enquiries Excel report */
+.reports-page{min-height:100%}.report-tabs{display:flex;gap:8px;padding:18px 30px 0;max-width:1600px;margin:auto}.report-tabs button{border:1px solid var(--line);background:#fff;color:#475569;font-weight:700;border-radius:10px;padding:9px 16px}.report-tabs button.active{background:var(--g-600);border-color:var(--g-600);color:#fff}.per{padding-top:18px!important}.per .per-kpis{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:16px}.per .per-kpis article strong{font-size:28px}.per-filters label{margin:0!important;font-size:11px;color:#64748b}.per-filters label input{display:block;margin:3px 0 0!important;min-width:135px;height:38px;padding:8px}.per-table{max-height:58vh;overflow:auto}.per-table thead{position:sticky;top:0;z-index:2}.per-table td.per-wrap{white-space:normal;min-width:190px;max-width:330px}.per-table td.per-remarks{min-width:260px}.per-table td.per-overdue{background:#fff1f2;color:#b4233c;font-weight:700}.per-table a{color:#087443;font-weight:700}.per-note{font-size:12.5px;margin:12px 2px 0}.per .success,.per .error,.per .info{margin-bottom:14px}
+@media(max-width:850px){.report-tabs{padding:10px 12px 0}.report-tabs button{flex:1;padding:8px;font-size:12px}.per .per-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.per-filters label{width:100%}.per-filters label input{width:100%}}
+
 .original-layout button.mini.cancel{background:#fef2f2!important;color:#b91c1c!important;border-color:#fecaca!important}
 .original-layout button.mini.cancel:hover{background:#fee2e2!important}
 
