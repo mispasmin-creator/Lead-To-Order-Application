@@ -74,7 +74,11 @@ async function downloadExcel(rows,filterText){
   if(header==='Overdue Follow-up')cell.value=value?'Yes':'No';
   if(header==='Next Follow-up Date'&&r.overdue){cell.backgroundColor='#FFC7CE';cell.textColor='#9C0006';cell.fontWeight='bold'}
   if(header==='Expected Enquiry Value'||header==='Offer Amount'){cell.type=Number;cell.value=Number(value)||0;cell.format='₹#,##0.00'}
-  if(header==='Mobile Number'||header==='Enquiry Number')cell.format='@';
+  if(header==='Mobile Number'||header==='Enquiry Number'){
+   cell.type=String;
+   cell.value=txt(value);
+   cell.format='@';
+  }
   return cell;
  })));
  sheet.push(empty());const summary=empty();summary[0]={value:'Total Pending Enquiries',fontWeight:'bold',backgroundColor:'#D9EAD3'};summary[1]={value:rows.length,type:Number,fontWeight:'bold',backgroundColor:'#D9EAD3'};summary[3]={value:'Total Expected Value',fontWeight:'bold',backgroundColor:'#D9EAD3'};summary[4]={value:rows.reduce((t,r)=>t+(Number(r.expectedValue)||0),0),type:Number,format:'₹#,##0.00',fontWeight:'bold',backgroundColor:'#D9EAD3'};sheet.push(summary);
