@@ -44,9 +44,10 @@ export function VisitDashboard({onReview}){
  const [view,setView]=useState('today'),[q,setQ]=useState(''),[person,setPerson]=useState(''),[pot,setPot]=useState(''),[method,setMethod]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[open,setOpen]=useState(null);
  async function load(){setBusy(true);setError('');try{
   const names=['Customer Visit','Field Visit'],res=await Promise.allSettled(names.map(n=>call('originalList',{sheet:n})));
-  if(res.every(r=>r.status==='rejected'))throw res[0].reason;
+  if(res.every(r=>r.status==='rejected')){setRows([]);setHeadsBy({});throw res[0].reason}
   const hb={},out=[];res.forEach((r,i)=>{if(r.status==='fulfilled'){hb[names[i]]=r.value.headers||[];(r.value.rows||[]).forEach(x=>out.push(toVisit(x,names[i])))}});
-  const bad=names.filter((n,i)=>res[i].status==='rejected');if(bad.length)setError('Could not load: '+bad.join(', '));
+  const bad=names.filter((n,i)=>res[i].status==='rejected');
+  if(bad.length)setError('Could not load: '+bad.join(', ')+(res.some(r=>r.reason?.firmBlocked)?'. Firm ownership unverified.':''));
   setHeadsBy(hb);setRows(out)}catch(e){setError(e.message)}finally{setBusy(false)}}
  useEffect(()=>{load()},[]);
  useEffect(()=>{if(!open)return;const k=e=>{if(e.key==='Escape')setOpen(null)};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k)},[open]);

@@ -22,7 +22,7 @@ const partyOf=cfg=>{const i=cfg.headers.findIndex(h=>/party name|name of (the )?
 // due time of a pending step (tracker = next call date, else planned date)
 const dueAt=(r,s)=>{const t=s.tracker?Date.parse(r.values[s.tracker.next-1]):Date.parse(r.planned?.[s.planned]||r.values[s.planned-1]);return isNaN(t)?null:t};
 function snapshot(names,results){
- const data={},cached=[],failed=[],actions=[];
+ const data={},cached=[],failed=[],actions=[],blocked=[];
  names.forEach((name,i)=>{
   const result=results?.[i];
   if(result?.status==='fulfilled'){
@@ -31,17 +31,18 @@ function snapshot(names,results){
    return;
   }
   if(results)failed.push(name);
+  if(result?.reason?.firmBlocked){blocked.push(name);return}
   const last=lastList(name);
   if(last){
    data[name]=last.rows;
    cached.push(name+' ('+new Date(last.syncedAt).toLocaleString('en-IN')+')');
   }
  });
- return {data,cached,failed,actions,loading:!results};
+ return {data,cached,failed,actions,blocked,loading:!results};
 }
 export function Dashboard({goTo,only,userName,onData,user,onLogout}){
  const requested=only||Object.keys(schema),demo=isDemoMode();
- const [{data,cached,failed,actions,loading},setView]=useState(()=>snapshot(requested));
+ const [{data,cached,failed,actions,blocked,loading},setView]=useState(()=>snapshot(requested));
  const [firm,setFirm]=useState('All firms'),[range,setRange]=useState('all'),[person,setPerson]=useState('All sales persons');
  const NAMES=Object.keys(data),wait=!NAMES.length||demo;
  const status=demo?'Demo mode (offline)':!requested.length?'No modules assigned':loading?'Checking connection…':
@@ -101,6 +102,7 @@ export function Dashboard({goTo,only,userName,onData,user,onLogout}){
   <div className="pagehead"><div><h1>{greet}{userName?', '+userName:''} 👋</h1><span className="d-sub">{new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · {range==='all'?'All time':RANGES.find(x=>x[0]===range)[1]}{person!=='All sales persons'?' · '+person:''}{firm!=='All firms'?' · '+firm:''} · <span role="status">{status==='Connected'&&<i className="d-livedot"/>}{status}</span></span></div>
    <div className="headact"><select aria-label="Date range" value={range} onChange={e=>setRange(e.target.value)}>{RANGES.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>{persons.length>0&&<select aria-label="Sales person" value={person} onChange={e=>setPerson(e.target.value)}>{['All sales persons',...persons].map(p=><option key={p}>{p}</option>)}</select>}{firms.length>0&&<select aria-label="Firm" value={firm} onChange={e=>setFirm(e.target.value)}>{['All firms',...firms].map(f=><option key={f}>{f}</option>)}</select>}<button onClick={load} disabled={loading}>{loading&&!demo&&requested.length>0?'Loading…':<><Icon name="refresh" size={15}/> Refresh</>}</button>{user&&<ProfileChip user={user} onLogout={onLogout}/>}</div></div>
   {failed.length>0&&<div className="error" role="alert">Unavailable modules: {failed.join(', ')}. {NAMES.length>0?'Totals cover displayed data only.':'No verified data available.'}</div>}
+  {blocked.length>0&&<div className="warnmsg" role="alert">Firm ownership unverified for {blocked.join(', ')}. Ask an administrator to verify the firm mapping.</div>}
   {!demo&&cached.length>0&&<p className="d-sub">Cached data - Last successful sync: {cached.join(', ')}</p>}
   {wait?<p className="empty">{demo?'Demo mode - No business data loaded.':!requested.length?'No modules assigned':loading?'Loading...':'Data unavailable. Try Refresh.'}</p>:<>
   <div className="d-kpis d-kpis5">{kpis.map(x=><article key={x.k} className={'k-'+x.t+(x.go?' k-click':'')} onClick={x.go?()=>setList(x.go):undefined} role={x.go?'button':undefined} tabIndex={x.go?0:undefined}>

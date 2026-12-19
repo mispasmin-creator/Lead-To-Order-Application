@@ -8,7 +8,8 @@ const demoMessage='Server not connected yet - saving is disabled.';
 // ---- session (token + user) kept in localStorage ----
 const KEY='sg_session';
 export function getSession(){try{return JSON.parse(localStorage.getItem(KEY))||null}catch{return null}}
-export function setSession(s){if(!s||s.user?.username!==getSession()?.user?.username){LAST.clear();LIST_CACHE.clear()}if(s)localStorage.setItem(KEY,JSON.stringify(s));else localStorage.removeItem(KEY)}
+const accessScope=u=>JSON.stringify([u?.username,u?.role,u?.firms,u?.salesPerson,u?.modules]);
+export function setSession(s){if(!s||accessScope(s.user)!==accessScope(getSession()?.user)){LAST.clear();LIST_CACHE.clear()}if(s)localStorage.setItem(KEY,JSON.stringify(s));else localStorage.removeItem(KEY)}
 let onLogout=()=>{};
 export function onSessionEnd(fn){onLogout=fn}
 
@@ -48,10 +49,11 @@ export function call(name,arg,{fresh=false}={}){
   if(name!=='originalList')return rawCall(name,arg);
   const k=arg&&arg.sheet,hit=LIST_CACHE.get(k);
   if(!fresh&&hit&&Date.now()-hit.t<10000)return hit.p;
-  const user=getSession()?.user?.username;
+  const scope=accessScope(getSession()?.user);
   const p=listCall(arg).then(d=>{
     if(!Array.isArray(d?.rows)||d.rows.some(row=>!Array.isArray(row?.values)))throw Error('Invalid module response');
-    if(!demoEnabled&&getSession()?.user?.username===user)LAST.set(k,{...d,syncedAt:Date.now()});
+    if(accessScope(getSession()?.user)!==scope)throw Error('Access changed. Refresh to reload.');
+    if(!demoEnabled)LAST.set(k,{...d,syncedAt:Date.now()});
     return d;
   });
   LIST_CACHE.set(k,{p,t:Date.now()});
@@ -64,6 +66,11 @@ async function rawCall(name,arg){
   const res=await fetch(URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:name,payload:arg,token})});
   const result=await res.json();
   if(!res.ok||result.ok!==true){
+    if(result.firmBlocked){
+      LAST.delete(arg?.sheet);
+      LIST_CACHE.delete(arg?.sheet);
+      throw Object.assign(Error(result.error),{firmBlocked:true});
+    }
     if(SESSION_ERR.test(result.error||'')&&name!=='login'){setSession(null);onLogout(result.error);}
     throw Error(result.error||'API request failed');
   }

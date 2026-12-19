@@ -26,6 +26,36 @@ export function PlanRows({rows,viewOnly,onOpen,ranked=false}){
   </button>)}</div>;
 }
 
+export function BriefingPreview(){
+ const [state,set]=useState({});
+ async function preview(){
+  set({busy:true});
+  try{
+   if(isDemoMode())throw Error('Verified Admin login required.');
+   const data=await call('briefingPreview',{});
+   if(!Array.isArray(data?.results))throw Error('Preview unavailable.');
+   set({data});
+  }catch(e){set({error:e.message});}
+ }
+ const d=state.data;
+ return <details className="d-card">
+  <summary>WhatsApp daily briefing · Admin preview</summary>
+  <p>Dry run only. No messages or delivery log entries will be created.</p>
+  <button type="button" disabled={state.busy} onClick={preview}>{state.busy?'Checking plans…':'Run preview'}</button>
+  {state.error&&<p role="alert">{state.error}</p>}
+  {d&&<>
+   <p>{d.time} IST · {d.due?'Inside':'Outside'} delivery window · {d.enabled?'Enabled':'Disabled'} · {d.name} · {d.approved?'Approval configured':'Approval unconfirmed'}</p>
+   <p>Ready means no duplicate found. Delivery also requires approved settings and an active scheduler.</p>
+   {!d.results.length&&<p>No recipients configured.</p>}
+   {d.results.map((r,i)=><details key={i}>
+    <summary>{r.username} · {r.status}</summary>
+    {r.message&&<><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{r.message}</p>
+     <a href={d.url} target="_blank" rel="noreferrer">View My Daily Plan</a></>}
+   </details>)}
+  </>}
+ </details>;
+}
+
 export function DailyPlan({isAdmin,filters,setFilters,onOpen}){
  const [state,setState]=useState({}),[refresh,setRefresh]=useState(0);
  const management=isAdmin&&Boolean(filters.management);
@@ -57,6 +87,7 @@ export function DailyPlan({isAdmin,filters,setFilters,onOpen}){
     <button onClick={reload}><Icon name="refresh" size={15}/> Refresh</button>
    </div>
   </div>
+  {isAdmin&&<BriefingPreview/>}
   {error?<div className="error" role="alert">{error} <button onClick={()=>setFilters({management})}>Reset filters</button></div>:
    !plan?<p role="status">Checking authorized workflows…</p>:<>
     <div className="toolbar">

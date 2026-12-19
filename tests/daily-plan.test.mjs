@@ -3,6 +3,23 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const code=readFileSync(new URL('../deploy/Code.gs',import.meta.url),'utf8');
+test('personal plan prompts use verified personal tool in all three languages',()=>{
+ for(const question of ['My daily plan','Mera aaj ka plan dikhao','मेरी आज की कार्य योजना दिखाओ']){
+  const {ctx}=fixture();
+  ctx.aiProp_=()=> 'test';
+  ctx.aiAudit_=()=>{};
+  ctx.aiSystem_=()=> '';
+  ctx.Utilities={getUuid:()=> 'test'};
+  ctx.aiCall_=(_,model,messages,mode)=>{
+   assert.equal(mode,undefined);
+   const last=messages.at(-1);
+   if(last.role==='tool')assert.equal(JSON.parse(last.content).data.total,6);
+   const message=last.role==='tool'?{content:'Verified plan'}:{tool_calls:[{id:'p',function:{name:'daily_plan',arguments:'{}'}}]};
+   return {choices:[{message}]};
+  };
+  assert.match(ctx.aiAsk({question}).answer,/Verified plan/);
+ }
+});
 const user={role:'User',username:'sam.login',salesPerson:'Sam',active:true,firms:'RKL',modules:'Lead, Crr, Offer Fms, Field Visit, AI Assistant'};
 const admin={...user,role:'Admin',username:'admin',salesPerson:'',firms:''};
 const row=v=>({values:Object.assign(Array(65).fill(''),v),planned:{}});

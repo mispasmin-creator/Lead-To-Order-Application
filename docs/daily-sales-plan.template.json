@@ -1,0 +1,38 @@
+{
+  "name": "daily_sales_plan_v1",
+  "language": "en",
+  "category": "UTILITY",
+  "components": [
+    {
+      "type": "BODY",
+      "text": "Your sales plan for {{1}} (IST)\nOverdue actions: {{2}}\nDue today: {{3}}\nHot leads: {{4}}\nPending offers: {{5}}\nScheduled visits: {{6}}\nTop priorities\n1. {{7}}\n2. {{8}}\n3. {{9}}\n4. {{10}}\n5. {{11}}\nOpen your plan for details.",
+      "example": {
+        "body_text": [
+          [
+            "2026-01-10",
+            "1",
+            "2",
+            "2",
+            "1",
+            "1",
+            "Urgent · RKL · Lead · L1 · Call customer · 2026-01-09",
+            "High · RKL · Crr · E1 · Follow up · 2026-01-10",
+            "High · RKL · Offer Fms · O1 · Review offer · 2026-01-10",
+            "Normal · RKL · Lead · L2 · Follow up · 2026-01-12",
+            "Normal · RKL · Field Visit · V1 · Visit customer · 2026-01-17"
+          ]
+        ]
+      }
+    },
+    {
+      "type": "BUTTONS",
+      "buttons": [
+        {
+          "type": "URL",
+          "text": "View My Daily Plan",
+          "url": "https://example.org/#daily-plan"
+        }
+      ]
+    }
+  ]
+}

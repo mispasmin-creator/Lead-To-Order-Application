@@ -51,6 +51,16 @@ test('confirmed empty list shows zero',async()=>{
  await d.load();
  assert.match(d.render(),/Connected.*Total records 0/);
 });
+test('a firm denial evicts previously verified records instead of displaying an offline copy',async()=>{
+ let permitted=true;
+ const d=dashboard(()=>permitted?one:{ok:false,firmBlocked:true,error:'Firm ownership unverified'},['Customer Visit']);
+ await d.load();
+ assert.match(d.render(),/Total records 1/);
+ permitted=false;
+ await d.load();
+ assert.match(d.render(),/Unavailable modules: Customer Visit/);
+ assert.doesNotMatch(d.render(),/Last successful sync|Total records/);
+});
 test('failed, misconfigured and malformed responses never become empty lists',async()=>{
  for(const reply of [offline,()=>({ok:false,error:'Configure GAS_API_URL'}),()=>({ok:true,data:{}}),()=>success([null])]){
   const d=dashboard(reply);

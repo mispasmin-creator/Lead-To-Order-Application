@@ -28,7 +28,7 @@ export function OriginalSheets({user,onLogout}){
  }
  function showPlan(){setJumpId(null);setFromPlan(false);setNote('');setView('plan')}
  const canDash=allowed(user,'Dashboard'),canAi=allowed(user,'AI Assistant'),canCk=allowed(user,'Checklist & Delegation'),canVisit=allowed(user,'Customer Visit'),canRep=allowed(user,'Reports');
- const [sheet,setSheet]=useState(sheets[0]||'Lead'),[view,setView]=useState(canDash?'dashboard':sheets.length?'sheet':'none'),[stage,setStage]=useState(0),[groups,setGroups]=useState(sheets.slice(0,1)),[health,setHealth]=useState(null),[error,setError]=useState(''),[checking,setChecking]=useState(false),[handoff,setHandoff]=useState(null),[note,setNote]=useState(''),[collapsed,setCollapsed]=useState(()=>localStorage.getItem('osb-collapsed')==='1');
+ const [sheet,setSheet]=useState(sheets[0]||'Lead'),[view,setView]=useState(canPlan&&window.location.hash==='#daily-plan'?'plan':canDash?'dashboard':sheets.length?'sheet':'none'),[stage,setStage]=useState(0),[groups,setGroups]=useState(sheets.slice(0,1)),[health,setHealth]=useState(null),[error,setError]=useState(''),[checking,setChecking]=useState(false),[handoff,setHandoff]=useState(null),[note,setNote]=useState(''),[collapsed,setCollapsed]=useState(()=>localStorage.getItem('osb-collapsed')==='1');
  const [counts,setCounts]=useState({}),[jumpId,setJumpId]=useState(null);
  const onData=(n,rows)=>setCounts(c=>({...c,[n]:stageCounts(n,rows)}));
  async function loadCounts(){const res=await Promise.allSettled(sheets.map(n=>call('originalList',{sheet:n})));const next={};res.forEach((r,i)=>{if(r.status==='fulfilled')next[sheets[i]]=stageCounts(sheets[i],r.value?.rows||[])});setCounts(c=>({...c,...next}))}
