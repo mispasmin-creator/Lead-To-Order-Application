@@ -18,7 +18,7 @@ function HBars({rows,color,unit,note}){
 }
 
 export function Pipeline({f}){
- const rows=[{label:'Leads',value:f.lead},{label:'Enquiries (CRR + NBD)',value:f.crr+f.nbd},{label:'Offers made',value:f.offers},{label:'Offers sent',value:f.offersSent},{label:'Orders won',value:f.crrWon+f.nbdWon}];
+ const rows=[{label:'Leads',value:f.lead},{label:'Enquiries (CRR + NBD)',value:f.crr+f.nbd},{label:'Offer IDs',value:f.offers},{label:'Marked sent',value:f.offersSent},{label:'CRM order outcomes',value:f.crrWon+f.nbdWon}];
  if(!rows.some(r=>r.value))return <p className="empty">No data yet.</p>;
  return <HBars rows={rows} color={DONE} unit="records"/>
 }

@@ -1,6 +1,7 @@
 import schema from '../originalSchema.json';
 const URL=import.meta.env.VITE_API_URL||'/api';
-const NOT_CONFIGURED=/Configure GAS_API_URL/;
+const demoEnabled=import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE==='true';
+export function isDemoMode(){return demoEnabled||getSession()?.token==='demo'}
 const SESSION_ERR=/Please log in|Session expired|Account disabled/;
 const demoMessage='Server not connected yet - saving is disabled.';
 
@@ -48,15 +49,21 @@ export function call(name,arg,{fresh=false}={}){
   const k=arg&&arg.sheet,hit=LIST_CACHE.get(k);
   if(!fresh&&hit&&Date.now()-hit.t<10000)return hit.p;
   const user=getSession()?.user?.username;
-  const p=listCall(arg).then(d=>{if(d&&getSession()?.user?.username===user)LAST.set(k,d);return d});LIST_CACHE.set(k,{p,t:Date.now()});p.catch(()=>LIST_CACHE.delete(k));return p;
+  const p=listCall(arg).then(d=>{
+    if(!Array.isArray(d?.rows)||d.rows.some(row=>!Array.isArray(row?.values)))throw Error('Invalid module response');
+    if(!demoEnabled&&getSession()?.user?.username===user)LAST.set(k,{...d,syncedAt:Date.now()});
+    return d;
+  });
+  LIST_CACHE.set(k,{p,t:Date.now()});
+  p.catch(()=>{if(LIST_CACHE.get(k)?.p===p)LIST_CACHE.delete(k)});
+  return p;
 }
 async function rawCall(name,arg){
-  let res,result;
+  if(demoEnabled)return demo(name);
   const token=getSession()?.token;
-  try{res=await fetch(URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:name,payload:arg,token})});result=await res.json();}
-  catch(e){if(import.meta.env.DEV)return demo(name);throw e;}
-  if(!res.ok||!result.ok){
-    if(NOT_CONFIGURED.test(result.error||''))return demo(name);
+  const res=await fetch(URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:name,payload:arg,token})});
+  const result=await res.json();
+  if(!res.ok||result.ok!==true){
     if(SESSION_ERR.test(result.error||'')&&name!=='login'){setSession(null);onLogout(result.error);}
     throw Error(result.error||'API request failed');
   }

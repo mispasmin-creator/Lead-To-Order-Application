@@ -1,0 +1,15 @@
+.original-layout .daily-plan .plan-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}
+.daily-plan .d-card{margin-top:14px;min-width:0}
+.daily-plan .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.daily-plan .toolbar label{display:flex;align-items:center;gap:8px}
+.daily-plan summary{cursor:pointer;font-weight:700;padding:6px 0}
+.daily-plan .d-flist{margin-top:10px}
+.daily-plan .d-fmain :is(b,small){white-space:normal;overflow-wrap:anywhere}
+.daily-plan .table{overflow:auto}
+@media(max-width:600px){
+ .original-layout .daily-plan .plan-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .daily-plan .toolbar>*{max-width:100%;flex:1 1 135px}
+ .daily-plan .d-fitem{flex-wrap:wrap}
+ .daily-plan .d-fitem .d-fmain{flex-basis:75%}
+ .daily-plan .d-fitem .d-go{display:none}
+}
