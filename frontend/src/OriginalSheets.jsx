@@ -48,7 +48,7 @@ export function OriginalSheets({user,onLogout}){
  const [navOpen,setNavOpen]=useState(false);
  useEffect(()=>{if(!navOpen)return;const k=e=>{if(e.key==='Escape')setNavOpen(false)};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k)},[navOpen]);
  const navClick=e=>{const b=e.target.closest('button');if(b&&(b.closest('.subnav')||b.classList.contains('dashbtn')))setNavOpen(false)};
- const title=view==='plan'?'My Daily Plan':view==='dashboard'?'Dashboard':view==='ai'?'AI Assistant':view==='checklist'?'Checklist & Delegation':view==='visits'?'Visit Dashboard':view==='reports'?'Weekly Report':view==='users'?'User Management':view==='sheet'&&schema[sheet]?schema[sheet].stages[stage]?.name||sheet:'Sales Growth';
+ const title=view==='plan'?'My Daily Plan':view==='dashboard'?'Dashboard':view==='checklist'?'Checklist & Delegation':view==='visits'?'Visit Dashboard':view==='reports'?'Weekly Report':view==='users'?'User Management':view==='sheet'&&schema[sheet]?schema[sheet].stages[stage]?.name||sheet:'Sales Growth';
  const pendingAll=sheets.reduce((a,n)=>a+total(n),0);
  return <div className={"original-layout"+(collapsed?" collapsed":"")+(navOpen?" nav-open":"")}>
   <div className="nav-backdrop" onClick={()=>setNavOpen(false)}/>
@@ -56,7 +56,6 @@ export function OriginalSheets({user,onLogout}){
   <div className="brand"><span className="bm logo"><img src="/logo.png" alt="Company logo"/></span><span className="bt">Sales Growth<small></small></span><button className="osb-toggle" title="Collapse / expand sidebar" onClick={toggle}><Icon name={collapsed?"right":"left"} size={15}/></button><button className="mb-close" aria-label="Close menu" onClick={()=>setNavOpen(false)}><Icon name="close" size={16}/></button></div>
   {canDash&&<button className={"group dashbtn"+(view==="dashboard"?" active":"")} onClick={()=>setView("dashboard")}><span className="ni"><Icon name="dashboard" size={14}/></span><span className="nl">Dashboard</span></button>}
   {canPlan&&<button title="My Daily Plan" className={"group dashbtn"+(view==="plan"?" active":"")} onClick={showPlan}><span className="ni"><Icon name="clock" size={14}/></span><span className="nl">My Daily Plan</span></button>}
-  {canAi&&<button className={"group dashbtn aibtn"+(chatOpen?" active":"")} onClick={()=>{setUnread(false);setChatOpen(true)}}><span className="ni"><Icon name="ai" size={14}/></span><span className="nl">AI Assistant</span></button>}
   {canCk&&<button className={"group dashbtn"+(view==="checklist"?" active":"")} onClick={()=>setView("checklist")}><span className="ni"><Icon name="clock" size={14}/></span><span className="nl">Checklist & Delegation</span></button>}
   {canVisit&&<button className={"group dashbtn"+(view==="visits"?" active":"")} onClick={()=>setView("visits")}><span className="ni"><Icon name="truck" size={14}/></span><span className="nl">Visit Dashboard</span></button>}
   {canRep&&<button className={"group dashbtn"+(view==="reports"?" active":"")} onClick={()=>setView("reports")}><span className="ni"><Icon name="doc" size={14}/></span><span className="nl">Reports</span></button>}
