@@ -168,15 +168,44 @@ function exportExcel(text){const tables=mdTables(text);const q=v=>'"'+String(v).
 // Copy: rich (tables paste as tables in Excel / Word / mail) + plain text
 async function copyRich(el,text){const t=plain(text);try{if(el&&window.ClipboardItem){await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob(['<meta charset="utf-8">'+el.innerHTML],{type:'text/html'}),'text/plain':new Blob([t],{type:'text/plain'})})]);return}}catch{}await navigator.clipboard.writeText(t)}
 
-export function AiAssistant({user,onOpenRecord}){
+export function AiAssistant({user,onOpenRecord,open,onMinimize,onReply}){
+ const [sound,setSound]=useState(true);
+ const audio=useRef(null);
+ function prepareSound(){
+  try{
+   const Context=window.AudioContext||window.webkitAudioContext;
+   if(!Context)return;
+   audio.current??=new Context();
+   audio.current.resume().catch(()=>{});
+  }catch{}
+ }
+ useEffect(()=>()=>{audio.current?.close().catch(()=>{});audio.current=null},[]);
  const [msgs,setMsgs]=useState([]);
  const [q,setQ]=useState(''),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[copied,setCopied]=useState(-1);
  const end=useRef(null),box=useRef(null);
  useEffect(()=>{try{Object.keys(localStorage).filter(k=>k.indexOf(OLD_STORE)===0).forEach(k=>localStorage.removeItem(k));sessionStorage.removeItem(OLD_KEY)}catch{}},[]);
- useEffect(()=>{if(msgs.length||busy)end.current&&end.current.scrollIntoView({behavior:'smooth',block:'end'})},[msgs.length,busy]); // welcome screen stays at the top
+ useEffect(()=>{if(open&&(msgs.length||busy))end.current&&end.current.scrollIntoView({behavior:'smooth',block:'end'})},[msgs.length,busy,open]); // welcome screen stays at the top
  const newChat=()=>{if(busy)return;setMsgs([]);setErr('');setQ('');box.current&&box.current.focus()};
- useEffect(()=>{const t=box.current;if(t){t.style.height='auto';t.style.height=Math.min(160,t.scrollHeight)+'px'}},[q]);
- async function ask(text){const question=String(text??q).trim();if(!question||busy)return;setErr('');setQ('');
+ useEffect(()=>{const t=box.current;if(t){t.style.height='auto';t.style.height=Math.min(160,t.scrollHeight)+'px'}},[q,open]);
+ useEffect(()=>{if(open)box.current?.focus({preventScroll:true})},[open]);
+ useEffect(()=>{
+  if(msgs.at(-1)?.role!=='assistant')return;
+  onReply();
+  const ctx=audio.current;
+  if(!sound||ctx?.state!=='running')return;
+  [784,988].forEach((hz,i)=>{
+   const start=ctx.currentTime+i*0.19;
+   const tone=ctx.createOscillator(),volume=ctx.createGain();
+   tone.frequency.value=hz;
+   volume.gain.setValueAtTime(0,start);
+   volume.gain.linearRampToValueAtTime(0.065,start+0.012);
+   volume.gain.exponentialRampToValueAtTime(0.0001,start+0.36);
+   tone.connect(volume).connect(ctx.destination);
+   tone.start(start);
+   tone.stop(start+0.37);
+  });
+ },[msgs]);
+ async function ask(text){const question=String(text??q).trim();if(!question||busy)return;if(sound)prepareSound();setErr('');setQ('');
   const history=msgs.map(m=>({role:m.role,content:m.content}));setMsgs(m=>[...m,{role:'user',content:question,at:Date.now()}]);setBusy(true);
   try{const r=await call('aiAsk',{question,history});setMsgs(m=>[...m,{role:'assistant',content:r.answer||'(no answer)',at:Date.now()}])}
   catch(e){setErr(e.message);setMsgs(m=>m.slice(0,-1));setQ(question)}
@@ -189,7 +218,7 @@ export function AiAssistant({user,onOpenRecord}){
  const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<17?'Good afternoon':'Good evening',first=String(user.name||user.username||'').trim().split(/\s+/)[0];
  return <section className="ai-page ai-noside">
   <div className="ai-main">
-  <div className="ai-top"><span className="ai-top-logo"><Icon name="ai" size={18}/></span><div><h1>AI Assistant</h1><span className="ai-live"><i/>Live data · read-only</span></div><div className="headact">{msgs.length>0&&<button onClick={newChat} disabled={busy}><Icon name="plus" size={15}/> New chat</button>}</div></div>
+  <div className="ai-top"><span className="ai-top-logo"><Icon name="ai" size={18}/></span><div><h1>AI Assistant</h1><span className="ai-live"><i/>Live data · read-only</span></div><div className="headact"><button type="button" aria-label="Reply sound" aria-pressed={sound} title={sound?"Mute replies":"Enable reply sound"} onClick={()=>{if(!sound)prepareSound();setSound(!sound)}}>{sound?"??":"??"}</button>{msgs.length>0&&<button onClick={newChat} disabled={busy}><Icon name="plus" size={15}/> New chat</button>}<button type="button" aria-label="Minimize chat" title="Minimize chat" onClick={onMinimize}>−</button></div></div>
   <div className="ai-scroll"><div className="ai-chat">
    {msgs.length===0&&<div className="ai-welcome">
     <div className="ai-hero"><span className="ai-logo"><Icon name="ai" size={26}/></span><h2>{greet}, {first}! 👋</h2>
