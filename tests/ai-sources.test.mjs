@@ -30,6 +30,7 @@ function app({sheets={},account=user,provider}={}){
  aiSystem_=()=> 'test';
  aiProp_=()=> 'stub';
  aiAudit_=log;
+ o2cClosed_=()=>false;
  o2cCfg_=()=>({url:'https://example.supabase.co',key:'stub'});
  `,ctx);
  function ask(name,args={}){

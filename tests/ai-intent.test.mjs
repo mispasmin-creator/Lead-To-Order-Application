@@ -75,8 +75,15 @@ test('writer can escalate an indirect lookup only through the business tool chec
  assert.deepEqual(a.reads,['Lead']);
 });
 test('mixed answer blocked if a second required read is missing',()=>{
- const a=app([route('mixed',{requiredTools:['overview','pending_tasks']}),tool(),{content:'fabricated draft'}]);
+ const a=app([route('mixed',{requiredTools:['overview','pending_tasks']}),tool(),{content:'fabricated draft'},{content:'fabricated draft'}]);
  assert.doesNotMatch(a.ask('Draft using lead totals and overdue tasks').answer,/fabricated draft/);
+});
+test('a read the model skipped is run before answering, not refused',()=>{
+ const a=app([route('data',{requiredTools:['overview']}),{content:'guess'},tool(),{content:'Verified response'}]);
+ const r=a.ask('How many leads?');
+ assert.match(r.answer,/^Verified response/);
+ assert.deepEqual(a.calls[2].tool_choice,{type:'function',function:{name:'overview'}});
+ assert.ok(a.calls[2].messages.every(m=>m.content!=='guess'));
 });
 test('clarification is localized and contains no business lookup',()=>{
  const a=app([route('clarify',{missing:'period',language:'hi'})]);

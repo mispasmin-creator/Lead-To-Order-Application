@@ -901,7 +901,7 @@ function aiCustomerOpportunities_(a){a=a||{};const report=String(a.report||'unco
 function aiManagementPriorities_(a){a=a||{};const today=Utilities.formatDate(new Date(),CFG.tz,'yyyy-MM-dd'),overdue=[];aiSheets_().forEach(n=>aiRows_(n).forEach(r=>{const b=aiBrief_(n,r);if(!aiMatch_(b,a))return;aiPending_(n,r).forEach(p=>{if(p.overdue)overdue.push(Object.assign(b,p));});}));overdue.sort((x,y)=>(Date.parse(x.due)||0)-(Date.parse(y.due)||0));
  const c=aiEnquiryCohort_({firm:a.firm,sales_person:a.sales_person}),offerPending=c.records.filter(x=>!x.order_received&&x.offer_count>0),hot=c.records.filter(x=>x.module==='Nbd Enquiry'&&!x.order_received&&/hot/i.test(x.priority_status)),visits=aiVisits_({from:today,to:today,firm:a.firm,sales_person:a.sales_person}),priorities=[];
  if(overdue.length)priorities.push({priority:'Close overdue follow-ups/tasks',count:overdue.length,evidence:overdue.slice(0,5)});if(hot.length)priorities.push({priority:'Follow up hot NBD enquiries',count:hot.length,evidence:hot.slice(0,5)});if(offerPending.length)priorities.push({priority:'Convert sent offers with no recorded order',count:offerPending.length,evidence:offerPending.slice(0,5)});
- if(canSheet_(O2C_MODULE)){const o=o2cTool_('o2c_orders',{status:'overdue',firm:a.firm,limit:5});if(o&&o.product_lines)priorities.push({priority:'Resolve overdue O2C deliveries',count:o.product_lines,orders_count:o.orders_count,evidence:o.lines||[]});}
+ if(o2cOn_()){const o=o2cTool_('o2c_orders',{status:'overdue',firm:a.firm,limit:5});if(o&&o.product_lines)priorities.push({priority:'Resolve overdue O2C deliveries',count:o.product_lines,orders_count:o.orders_count,evidence:o.lines||[]});}
  if(visits.total)priorities.push({priority:'Complete today\'s planned visits',count:visits.total,evidence:visits.visits.slice(0,5)});return {as_of:today,filters:{firm:a.firm||'permitted firms',sales_person:a.sales_person||'permitted people'},priority_count:priorities.length,top_priorities:priorities.slice(0,5),note:priorities.length?'Ordered by overdue work, hot enquiries, pending offers, overdue deliveries, then today visits':'No supported priority category has a current record; this does not prove that no other business work exists'};}
 // Read-only next actions. Trackers feed their parent workflows. The standalone
 // inspection sheet records details only; Campaign holds the planned inspection.
@@ -1284,7 +1284,7 @@ function aiSystem_(){const now=new Date(),iso=Utilities.formatDate(now,CFG.tz,'y
  +'When asked to draft a WhatsApp / email / follow-up message, write it ready to send, polite and short. If a tool returns no data, say so plainly. If the user asks for a PDF / Excel / export / download / copy, do NOT say you cannot: show the data as a markdown table and tell them to click the "PDF" or "Excel" button below your answer (Copy pastes the table into Excel / Word / WhatsApp).'
  +(o2cOn_()?' ORDER TO COLLECTION (separate system): real customer purchase orders (PO) with Delivery Order numbers like DO-778, their dispatches, deliveries, bills and material returns. Firms there: RKL ORDER, PMMPL ORDER, PURAB ORDER. '
  +'Use o2c_process for "kis step pe kitna kaam pending hai" / process status / which step is stuck (show a table Group | Step | Pending, skip steps with 0 unless asked; for the list of one step pass step); o2c_orders for orders received / pending qty / cancelled orders / order value (report pending / order counts as BOTH product_lines (items, e.g. 45 pending items) and orders_count (distinct DO numbers, e.g. 26 DO); list rows with DO no., party, product, pending qty); o2c_dispatches for dispatches (trucks, transporter); o2c_bills for bills made (bill no., bill date, billed qty and basic value) - kal / aaj / week / month bills; o2c_order_status for the full story of one DO number; o2c_returns for material returns; o2c_payments for PI / advance / retention payments; o2c_party for party master details (GST, address, category). '
- +'Questions about "orders", "PO", "DO", "dispatch", "bill", "invoice", "pending qty", "return" mean Order to Collection; orders_received is only for orders won from CRR / NBD enquiries. "kal" = yesterday, "aaj" = today. Write DO numbers exactly (DO-778). Bill value is qty x order rate (basic, before GST) - say so. UNITS: always write the unit next to every qty (e.g. 455.57 MT, 5040 PCS); NEVER add quantities of different units together - give one total per unit (use the *_by_unit fields). Payment against bills is not tracked there - say so if asked about outstanding / collection.'+AI_ORDER_:' This login cannot see Order to Collection, so dispatch, delivery, billing and payment status are not available to it.')
+ +'Questions about "orders", "PO", "DO", "dispatch", "bill", "invoice", "pending qty", "return" mean Order to Collection; orders_received is only for orders won from CRR / NBD enquiries. "kal" = yesterday, "aaj" = today. Write DO numbers exactly (DO-778). Bill value is qty x order rate (basic, before GST) - say so. UNITS: always write the unit next to every qty (e.g. 455.57 MT, 5040 PCS); NEVER add quantities of different units together - give one total per unit (use the *_by_unit fields). Payment against bills is not tracked there - say so if asked about outstanding / collection.'+AI_ORDER_:' Order to Collection is not available (the system is closed or this login cannot see it). Ignore every instruction above about customer_intelligence, o2c tools or Order to Collection. For orders use orders_received (orders won from CRR / NBD enquiries) and say that this is the basis. Purchase orders, pending quantity, dispatch, delivery, billing and payment status are not available: say so.')
  +(canSheet_(CK_.module)?' CHECKLIST & DELEGATION: tasks given to sales persons (recurring checklist + one-time delegation). Use checklist_tasks for questions like "Ajay ke pending checklist", "overdue delegation", "kis sales person ke kitne task pending". This data is read-only; tasks are completed in the Sales Check List app.':'');}
 // Tools offered to the model: the Order to Collection tools only for users with that module (and when it is connected)
 function aiTools_(){let t=o2cOn_()?AI_TOOLS.concat(O2C_TOOLS):AI_TOOLS;if(canSheet_(CK_.module))t=t.concat([CK_TOOL]);if(ME_&&ME_.role==='Admin')t=t.concat([TEAM_TOOL_]);return t;}
@@ -1316,8 +1316,10 @@ function o2cKeyRole_(value){
   return JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[1])).getDataAsString()).role;
  }catch(e){return '';}
 }
+// The Order to Collection system is closed. Script Property O2C_ENABLED=true turns it on again.
+function o2cClosed_(){return aiProp_('O2C_ENABLED')!=='true';}
 function o2cOn_(){
- if(!canSheet_(O2C_MODULE)||ME_.active===false)return false;
+ if(o2cClosed_()||!canSheet_(O2C_MODULE)||ME_.active===false)return false;
  try{const c=o2cCfg_();return Boolean(c.url&&c.key);}catch(e){return false;}
 }
 const o2cQ_=c=>'"'+c+'"'; // quoted column name (names have spaces / dots)
@@ -1410,6 +1412,7 @@ function o2cBills_(f,limit){const rows=o2cGet_(O2C_T.dispatch,['id','Bill Number
 // Reports tab: purchase-order lines booked in Order to Collection since a date (default: last 400 days, newest 3000 lines). READ ONLY.
 // Needs the "Order to Collection" module (admins always) and the Supabase Script Properties above. Returns plain rows; the browser groups them by DO number.
 function o2cWeekly(p){if(!canSheet_(O2C_MODULE))throw Error('You do not have access to Order to Collection');
+ if(o2cClosed_())throw Error('Order to Collection system is closed');
  const from=o2cDay_(p&&p.from)||Utilities.formatDate(new Date(Date.now()-400*864e5),CFG.tz,'yyyy-MM-dd');
  const filters=o2cScopeOrderFilters_([['Timestamp','gte.'+from+'T00:00:00']]);
  const rows=o2cGet_(O2C_T.orders,['Timestamp','DO-Delivery Order No.','PARTY PO NO (As Per Po Exact)','Party Names','Product Name','Quantity','Rate Of Material','Type Of Measurement','Total PO Basic Value','Firm Name','Marketing Mangager Name','Delivered','Pending Qty','Cancelled Qty','order_cancelled_at'],filters,'Timestamp',3000).filter(o2cOrderOk_);
@@ -1568,9 +1571,10 @@ function testO2C(){
  o2cFetch_(O2C_T.orders,['id'],[],null,1);
  const m='Order to Collection connection verified.';console.log(m);return m;
 }
-function aiCall_(key,model,messages,mode='business'){
+function aiCall_(key,model,messages,mode='business',toolChoice){
  const bodyIn={model,messages,temperature:0.2};
  if(mode==='business')bodyIn.tools=aiTools_();
+ if(toolChoice)bodyIn.tool_choice=toolChoice;
  if(mode==='classify'){bodyIn.response_format={type:'json_object'};bodyIn.temperature=0;}
  const r=UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions',{method:'post',contentType:'application/json',headers:{Authorization:'Bearer '+key},payload:JSON.stringify(bodyIn),muteHttpExceptions:true});
  const code=r.getResponseCode();let body={};try{body=JSON.parse(r.getContentText()||'{}');}catch(e){}if(code!==200)throw Error('AI service error ('+code+'): '+((body.error&&body.error.message)||'unknown'));return body;}
@@ -1677,7 +1681,8 @@ function aiAsk(p){
   const allowedTools=required.length===1&&required[0]==='daily_plan'?['daily_plan']:aiTools_().map(t=>t.function.name);
   if(required.some(t=>!allowedTools.includes(t)))return finish(aiClarify_({language:route.language,missing:'module'}),'Unverified');
   if(required.length)messages[0].content+=' Required reads for this request: '+required.join(', ')+'.';
-  for(let round=0;round<6;round++){const res=aiCall_(key,model,messages);const msg=res.choices&&res.choices[0]&&res.choices[0].message;if(!msg)throw Error('AI returned no answer');
+  let force;const forced=new Set();
+  for(let round=0;round<6;round++){const res=aiCall_(key,model,messages,undefined,force);force=undefined;const msg=res.choices&&res.choices[0]&&res.choices[0].message;if(!msg)throw Error('AI returned no answer');
   if(msg.tool_calls&&msg.tool_calls.length){
    messages.push(msg);
    let blocked=false;
@@ -1702,7 +1707,10 @@ function aiAsk(p){
    continue;
   }
   if(String(msg.content||'').trim()==='CLARIFY')return finish(aiClarify_(route),'Clarification');
-  if(!sources.length||required.some(name=>!trace.some(t=>t.name===name)))return finish('I could not verify this request against an authorized data source. Please specify the module and filters.','Unverified');
+  // The classifier and the answering model can pick different reads: make each missed read happen once before giving up.
+  const missing=required.find(name=>!trace.some(t=>t.name===name));
+  if(missing&&!forced.has(missing)&&round<5){forced.add(missing);force={type:'function',function:{name:missing}};continue;}
+  if(!sources.length||missing)return finish('I could not verify this request against an authorized data source. Please specify the module and filters.','Unverified');
   return finish(String(msg.content||'').trim(),'Success');}
  const answer='Sorry, I could not finish this one. Please ask in a simpler way.';aiAudit_(requestId,p,model,'Tool limit',trace,answer,'',started);return {answer,model:model,requestId};
  }catch(e){aiAudit_(requestId,p,model,'Error',trace,'',e.message,started);throw e;}}
@@ -3088,7 +3096,7 @@ function wrHtml_(d,w0){const B=d.build,R=wrWeek_(B,'',w0),P=wrWeek_(B,'',w0-7*WR
  let h='<html><head><meta charset="utf-8"></head><body style="font-family:Arial,sans-serif;font-size:11px;color:#111111">'
   +'<h1 style="margin:0;color:#143f2f;font-size:20px">Weekly Sales Report</h1><p style="margin:4px 0">Passary group | '+period+(partial?' (week not over yet)':'')+' | prepared '+Utilities.formatDate(new Date(),CFG.tz,'dd/MM/yyyy HH:mm')+'</p>';
  if(d.missing.length)h+='<p style="color:#b00020">Could not read: '+wrEsc_(d.missing.join(', '))+'. Figures that depend on them are incomplete.</p>';
- if(!B.hasO2C)h+='<p style="color:#b00020">Order to Collection could not be read, so orders received are counted from CRR / NBD enquiries.</p>';
+ if(!B.hasO2C&&!o2cClosed_())h+='<p style="color:#b00020">Order to Collection could not be read, so orders received are counted from CRR / NBD enquiries.</p>';
  h+=wrTable_('Summary',['Measure','This period','Week before'],[['New leads',R.leads,P.leads],['Field visits done',R.visits,P.visits],['Offers sent',two(R.sent.length,R.sentValue),two(P.sent.length,P.sentValue)],
   [recvName,two(R.received.length,R.receivedValue),two(P.received.length,P.receivedValue)],['Enquiries won (CRR / NBD)',two(R.won.length,R.wonValue),two(P.won.length,P.wonValue)],['Orders lost',two(R.lost.length,R.lostValue),two(P.lost.length,P.lostValue)]],'');
  h+='<p><b>As of today:</b> '+R.pending+' pending leads | '+two(R.open.length,R.openValue)+' offers in process | overall win rate '+(R.winRate===null?'not available':R.winRate+'%')+'</p>';

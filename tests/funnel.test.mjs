@@ -16,6 +16,7 @@ function app(sheets={},orders=[],user=admin){
  runInNewContext(code+`
  ME_=user;
  direct_list_=getSheet;
+ o2cClosed_=()=>false;
  o2cCfg_=()=>({key:'test',url:'stub'});
  o2cFetch_=getOrders;
  `,ctx);

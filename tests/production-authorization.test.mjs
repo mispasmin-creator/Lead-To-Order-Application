@@ -118,6 +118,7 @@ function orders(u=manager){
  po_logistics_plans:[{po_id:1,mode:'road'},{po_id:2,mode:'PRIVATE'}],
  'SALE FORM 3':[{dispatch_id:12,Status:'PRIVATE'}]};
  a.o2cFetch_=t=>{reads.push(t);return structuredClone(tables[t]||[])};
+ a.o2cClosed_=()=>false;
  a.o2cCfg_=()=>({key:'mock',url:'mock'});
  return {a,tables,reads,tool:(name,p={})=>a.aiCheckedTool_(name,p)};
 }
@@ -162,7 +163,7 @@ test('PR05 process dashboard labels unverified steps and keeps verified steps',(
  assert.doesNotMatch(JSON.stringify(out),/PRIVATE/);
 });
 test('PR04 read-only transport uses the dedicated reader identity without forwarding redirects',()=>{
- const a=app(manager),reader=jwt('fms_o2c_reader');
+ const a=app(manager),reader=jwt('fms_o2c_reader');a.o2cClosed_=()=>false;
  a.aiProp_=n=>({O2C_SUPABASE_URL:'https://example.supabase.co',O2C_SUPABASE_KEY:'sb_publishable_mock',O2C_READER_JWT:reader})[n]||'';
  let calls=0;
  a.UrlFetchApp={fetch:(_,opts)=>{

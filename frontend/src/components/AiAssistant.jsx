@@ -39,20 +39,6 @@ const GROUPS = [
         sub: 'Enquiries, offers and confirmed orders',
         need: ['Lead', 'Crr', 'Nbd Enquiry', 'Offer Fms']
       },
-      {
-        icon: 'doc',
-        title: 'Pending Order Quantity',
-        text: 'Show a DO-wise list of all orders with pending quantities.',
-        sub: 'Order-wise pending quantity report',
-        need: ['Order to Collection']
-      },
-      {
-        icon: 'factory',
-        title: 'Yesterday’s Billing Summary',
-        text: 'How many bills were generated yesterday, and what was their total value?',
-        sub: 'Daily billing count and total billing amount',
-        need: ['Order to Collection']
-      }
     ]
   },
   {
@@ -84,10 +70,9 @@ const GROUPS = [
     title: 'Customer Intelligence',
     items: [
       {icon:'users',title:'Active Customers',text:'Hamare total active customers kitne hain? Reporting period aur active customer ki data-based definition bhi batao.',sub:'Verified active-customer count and definition',need:['Customer Kyc']},
-      {icon:'plus',title:'New Customers — 90 Days',text:'Last 90 days mein kitne new customers add hue? Customer ko new maan-ne ki definition aur data source clearly batao.',sub:'Recent customer acquisition with source',need:['Customer Kyc','Crr','Nbd Enquiry','Order to Collection']},
-      {icon:'clock',title:'Inactive Customers',text:'Kaun se customers inactive ho gaye hain? Recorded status ya inactivity period ka basis clearly batao.',sub:'Inactive accounts and last activity',need:['Customer Kyc','Customer Visit','Order to Collection']},
+      {icon:'plus',title:'New Customers — 90 Days',text:'Last 90 days mein kitne new customers add hue? Customer ko new maan-ne ki definition aur data source clearly batao.',sub:'Recent customer acquisition with source',need:['Customer Kyc','Crr','Nbd Enquiry']},
+      {icon:'clock',title:'Inactive Customers',text:'Kaun se customers inactive ho gaye hain? Recorded status ya inactivity period ka basis clearly batao.',sub:'Inactive accounts and last activity',need:['Customer Kyc','Customer Visit']},
       {icon:'trend',title:'High-potential Customers',text:'Recorded business potential aur sales evidence ke basis par top 20 high-potential customers batao.',sub:'Evidence-backed opportunity ranking',need:['Customer Kyc','Field Visit']},
-      {icon:'refresh',title:'Missing Repeat Orders',text:'Kaun se customers se repeat orders nahi aa rahe? Analysis period aur repeat-order definition clearly batao.',sub:'Customers needing repeat-order focus',need:['Order to Collection']}
     ]
   },
   {
@@ -97,17 +82,16 @@ const GROUPS = [
       {icon:'users',title:'Referral Growth',text:'Existing customers ke referrals se naye customers kaise mil sakte hain? Available customer data ke basis par practical referral plan banao aur unavailable referral data clearly mention karo.',sub:'Practical customer-referral programme',need:['Customer Kyc']},
       {icon:'alert',title:'Unconverted Enquiries',text:'Kaun se customers ki enquiries order mein convert nahi hui? Customer, enquiry ID, salesperson, status aur pending next action dikhao.',sub:'Open and lost conversion opportunities',need:['Crr','Nbd Enquiry']},
       {icon:'trend',title:'Next-month Acquisition Plan',text:'Available historical data ke basis par next month ke liye measurable new customer acquisition plan banao.',sub:'Targets, owners and measurable actions',need:['Lead','Customer Kyc','Crr','Nbd Enquiry']},
-      {icon:'factory',title:'Firm-wise Customer Growth',text:'Firm-wise new customer growth compare karo. Reporting period aur new-customer definition clearly batao.',sub:'RKL, PMMPL and other firm comparison',need:['Lead','Crr','Nbd Enquiry','Order to Collection']}
+      {icon:'factory',title:'Firm-wise Customer Growth',text:'Firm-wise new customer growth compare karo. Reporting period aur new-customer definition clearly batao.',sub:'RKL, PMMPL and other firm comparison',need:['Lead','Crr','Nbd Enquiry']}
     ]
   },
   {
     title: 'Sales Analysis',
     items: [
       {icon:'trend',title:'Enquiry Conversion',text:'Enquiry-to-order conversion ratio batao. Sirf linked enquiries aur recorded outcomes use karo, aur reporting period mention karo.',sub:'Verified conversion performance',need:['Crr','Nbd Enquiry']},
-      {icon:'users',title:'New-customer Performance',text:'Kaun se salesperson naye customers acquire karne mein best hain? Comparable data, period aur acquisition definition ke saath batao.',sub:'Salesperson-wise acquisition comparison',need:['Lead','Crr','Nbd Enquiry','Order to Collection']},
+      {icon:'users',title:'New-customer Performance',text:'Kaun se salesperson naye customers acquire karne mein best hain? Comparable data, period aur acquisition definition ke saath batao.',sub:'Salesperson-wise acquisition comparison',need:['Lead','Crr','Nbd Enquiry']},
       {icon:'tag',title:'Pending Customer Offers',text:'Kaun se customers ka offer pending hai? Offer number, customer, salesperson, current step aur due status dikhao.',sub:'Pending quotation follow-up',need:['Offer Fms']},
-      {icon:'id',title:'Last Order & Visit',text:'Customer-wise last order date aur last visit date batao. Available source aur missing data clearly mark karo.',sub:'Latest customer engagement dates',need:['Customer Visit','Order to Collection']},
-      {icon:'trend',title:'Three-month Sales Trend',text:'Last 3 months ka customer-wise sales trend batao. Order value, period aur source clearly mention karo.',sub:'Customer sales movement and value',need:['Order to Collection']}
+      {icon:'id',title:'Last Order & Visit',text:'Customer-wise last order date aur last visit date batao. Available source aur missing data clearly mark karo.',sub:'Latest customer engagement dates',need:['Customer Visit']},
     ]
   },
   {
@@ -121,6 +105,13 @@ const GROUPS = [
     ]
   }
 ];
+
+// One-tap follow-ups under the latest answer. They are ordinary questions, so the data is read again.
+const FOLLOW_UPS=['Isko table mein dikhao','Salesperson-wise breakup do','Is par action plan banao'];
+// The backend appends the data sources to every answer: shown folded so the answer stays clean.
+const SOURCE_MARK='\n\nSources checked (UTC) — ';
+const splitSources=t=>{const [body,sources='']=String(t||'').split(SOURCE_MARK);return {body,sources}};
+const Speech=typeof window!=='undefined'&&(window.SpeechRecognition||window.webkitSpeechRecognition);
 
 // Chat history is not stored permanently.
 // The current conversation remains available only during the active session.
@@ -168,7 +159,24 @@ function exportExcel(text){const tables=mdTables(text);const q=v=>'"'+String(v).
 // Copy: rich (tables paste as tables in Excel / Word / mail) + plain text
 async function copyRich(el,text){const t=plain(text);try{if(el&&window.ClipboardItem){await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob(['<meta charset="utf-8">'+el.innerHTML],{type:'text/html'}),'text/plain':new Blob([t],{type:'text/plain'})})]);return}}catch{}await navigator.clipboard.writeText(t)}
 
-export function AiAssistant({user,onOpenRecord,open,onMinimize,onReply}){
+export function AiAssistant({user,onOpenRecord,open,onMinimize,onReply,full,onExpand}){
+ const [library,setLibrary]=useState(false),[cat,setCat]=useState('All'),[find,setFind]=useState('');
+ const [listening,setListening]=useState(false),[micNote,setMicNote]=useState('');
+ const mic=useRef(null);
+ const stopMic=()=>{const r=mic.current;mic.current=null;if(r){r.onresult=r.onerror=r.onend=null;r.abort()}setListening(false)};
+ // Voice typing: fills the box only, the user checks the text and presses Send
+ function toggleMic(){
+  if(mic.current){mic.current.stop();return}
+  const r=new Speech(),before=q.trim();
+  r.lang='en-IN';r.interimResults=true;
+  r.onresult=e=>setQ((before?before+' ':'')+Array.from(e.results,x=>x[0].transcript).join(''));
+  r.onerror=e=>setMicNote(e.error==='not-allowed'?'Mic ki permission band hai. Browser mein allow karein.':'Awaaz samajh nahi aayi. Dobara bolein.');
+  r.onend=()=>{mic.current=null;setListening(false);box.current?.focus()};
+  setMicNote('');mic.current=r;setListening(true);
+  try{r.start()}catch{stopMic()}
+ }
+ useEffect(()=>{if(!open)stopMic()},[open]);
+ useEffect(()=>stopMic,[]);
  const [sound,setSound]=useState(true);
  const audio=useRef(null);
  function prepareSound(){
@@ -185,7 +193,7 @@ export function AiAssistant({user,onOpenRecord,open,onMinimize,onReply}){
  const end=useRef(null),box=useRef(null);
  useEffect(()=>{try{Object.keys(localStorage).filter(k=>k.indexOf(OLD_STORE)===0).forEach(k=>localStorage.removeItem(k));sessionStorage.removeItem(OLD_KEY)}catch{}},[]);
  useEffect(()=>{if(open&&(msgs.length||busy))end.current&&end.current.scrollIntoView({behavior:'smooth',block:'end'})},[msgs.length,busy,open]); // welcome screen stays at the top
- const newChat=()=>{if(busy)return;setMsgs([]);setErr('');setQ('');box.current&&box.current.focus()};
+ const newChat=()=>{if(busy)return;stopMic();setLibrary(false);setCat('All');setFind('');setMsgs([]);setErr('');setQ('');box.current&&box.current.focus()};
  useEffect(()=>{const t=box.current;if(t){t.style.height='auto';t.style.height=Math.min(160,t.scrollHeight)+'px'}},[q,open]);
  useEffect(()=>{if(open)box.current?.focus({preventScroll:true})},[open]);
  useEffect(()=>{
@@ -205,7 +213,7 @@ export function AiAssistant({user,onOpenRecord,open,onMinimize,onReply}){
    tone.stop(start+0.37);
   });
  },[msgs]);
- async function ask(text){const question=String(text??q).trim();if(!question||busy)return;if(sound)prepareSound();setErr('');setQ('');
+ async function ask(text){const question=String(text??q).trim();if(!question||busy)return;if(sound)prepareSound();stopMic();setMicNote('');setLibrary(false);setFind('');setErr('');setQ('');
   const history=msgs.map(m=>({role:m.role,content:m.content}));setMsgs(m=>[...m,{role:'user',content:question,at:Date.now()}]);setBusy(true);
   try{const r=await call('aiAsk',{question,history});setMsgs(m=>[...m,{role:'assistant',content:r.answer||'(no answer)',at:Date.now()}])}
   catch(e){setErr(e.message);setMsgs(m=>m.slice(0,-1));setQ(question)}
@@ -216,26 +224,36 @@ export function AiAssistant({user,onOpenRecord,open,onMinimize,onReply}){
  const mods=String(user.modules||'').split(',').map(x=>x.trim()),all=user.role==='Admin'||mods.includes('*');
  const groups=GROUPS.map(g=>({...g,items:g.items.filter(s=>all||!s.need||s.need.some(n=>mods.includes(n)))})).filter(g=>g.items.length);
  const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<17?'Good afternoon':'Good evening',first=String(user.name||user.username||'').trim().split(/\s+/)[0];
+ const needle=find.trim().toLowerCase();
+ const shown=groups.filter(g=>needle||cat==='All'||g.title===cat).map(g=>({...g,items:needle?g.items.filter(s=>(s.title+' '+s.sub+' '+s.text).toLowerCase().includes(needle)):g.items})).filter(g=>g.items.length);
+ const showLibrary=!busy&&(library||msgs.length===0);
  return <section className="ai-page ai-noside">
   <div className="ai-main">
-  <div className="ai-top"><span className="ai-top-logo"><Icon name="ai" size={18}/></span><div><h1>AI Assistant</h1><span className="ai-live"><i/>Live data · read-only</span></div><div className="headact"><button type="button" aria-label="Reply sound" aria-pressed={sound} title={sound?"Mute replies":"Enable reply sound"} onClick={()=>{if(!sound)prepareSound();setSound(!sound)}}>{sound?"??":"??"}</button>{msgs.length>0&&<button onClick={newChat} disabled={busy}><Icon name="plus" size={15}/> New chat</button>}<button type="button" aria-label="Minimize chat" title="Minimize chat" onClick={onMinimize}>−</button></div></div>
+  <div className="ai-top"><span className="ai-top-logo"><Icon name="ai" size={18}/></span><div><h1>AI Assistant</h1><span className="ai-live"><i/>Live data · read-only</span></div><div className="headact">{msgs.length>0&&<button type="button" aria-pressed={library} title="Ready questions" onClick={()=>setLibrary(!library)} disabled={busy}><Icon name={library?'chat':'search'} size={15}/> {library?'Chat':'Questions'}</button>}<button type="button" aria-label="Reply sound" aria-pressed={sound} title={sound?"Mute replies":"Enable reply sound"} onClick={()=>{if(!sound)prepareSound();setSound(!sound)}}>{sound?"🔊":"🔇"}</button>{msgs.length>0&&<button onClick={newChat} disabled={busy}><Icon name="plus" size={15}/> New chat</button>}{!full&&<><button type="button" aria-label="Open full page" title="Full page mein kholein" onClick={onExpand}><Icon name="expand" size={15}/></button><button type="button" aria-label="Minimize chat" title="Minimize chat" onClick={onMinimize}>−</button></>}</div></div>
   <div className="ai-scroll"><div className="ai-chat">
-   {msgs.length===0&&<div className="ai-welcome">
-    <div className="ai-hero"><span className="ai-logo"><Icon name="ai" size={26}/></span><h2>{greet}, {first}! 👋</h2>
-     <p>Ask me anything about leads, enquiries, offers, orders, visits, or pending tasks. I provide answers based on your <b>live data</b> without making any changes.</p>
+   {showLibrary&&<div className="ai-welcome">
+    <div className="ai-hero"><span className="ai-logo"><Icon name="ai" size={26}/></span><div><h2>{greet}, {first}! 👋</h2>
+     <p>Ask me anything about leads, enquiries, offers, orders, visits, or pending tasks. I provide answers based on your <b>live data</b> without making any changes.</p></div>
      <div className="ai-feats"><span><Icon name="trend" size={14}/>Live data</span><span><Icon name="lock" size={14}/>I only read the data; I don't make any changes.</span><span><Icon name="doc" size={14}/>PDF / Excel export</span></div></div>
-    {groups.map(g=><div className="ai-group" key={g.title}><h5>{g.title}</h5><div className="ai-starters">{g.items.map(s=><button key={s.text} type="button" onClick={()=>ask(s.text)} title={s.text}><span><Icon name={s.icon} size={17}/></span><div><b>{s.title}</b><small>{s.sub}</small></div><Icon name="right" size={15} className="ai-go"/></button>)}</div></div>)}</div>}
-   {msgs.map((m,i)=><div key={i} className={'ai-msg '+m.role}>{m.role==='assistant'&&<span className="ai-av"><Icon name="ai" size={15}/></span>}
-    <div className="ai-col"><div className="ai-bubble" id={'ai-ans-'+i}>{m.role==='assistant'?<Rich text={m.content} onOpen={onOpenRecord}/>:m.content}</div>
-     <div className="ai-meta">{time(m.at)}{m.role==='assistant'&&<><button type="button" title="Copy (tables paste into Excel / Word / WhatsApp)" onClick={()=>copy(m.content,i)}>{copied===i?'Copied ✓':'Copy'}</button><button type="button" title="Download as PDF (choose Save as PDF)" onClick={()=>exportPdf(document.getElementById('ai-ans-'+i),qOf(i))}>PDF</button><button type="button" title="Download tables for Excel (.csv)" onClick={()=>exportExcel(m.content)}>Excel</button></>}</div></div></div>)}
+    <div className="ai-find"><label><Icon name="search" size={16}/><input type="search" value={find} onChange={e=>setFind(e.target.value)} placeholder="Ready questions mein dhoondhein…" aria-label="Search ready questions"/></label>
+     <div className="ai-chips" role="group" aria-label="Question categories">{['All',...groups.map(g=>g.title)].map(t=><button key={t} type="button" aria-pressed={!needle&&cat===t} onClick={()=>{setCat(t);setFind('')}}>{t}</button>)}</div></div>
+    {shown.length===0&&<p className="ai-none">Koi ready question nahi mila. Neeche apna sawaal seedha likhiye.</p>}
+    {shown.map(g=><div className="ai-group" key={g.title}><h5>{g.title}</h5><div className="ai-starters">{g.items.map(s=><button key={s.text} type="button" onClick={()=>ask(s.text)} title={s.text}><span><Icon name={s.icon} size={17}/></span><div><b>{s.title}</b><small>{s.sub}</small></div><Icon name="right" size={15} className="ai-go"/></button>)}</div></div>)}</div>}
+   {!showLibrary&&msgs.map((m,i)=><div key={i} className={'ai-msg '+m.role}>{m.role==='assistant'&&<span className="ai-av"><Icon name="ai" size={15}/></span>}
+    <div className="ai-col"><div className="ai-bubble" id={'ai-ans-'+i}>{m.role==='assistant'?<Rich text={splitSources(m.content).body} onOpen={onOpenRecord}/>:m.content}</div>
+     {m.role==='assistant'&&splitSources(m.content).sources&&<details className="ai-sources"><summary>Data sources</summary><p>{splitSources(m.content).sources}</p></details>}
+     <div className="ai-meta">{time(m.at)}{m.role==='user'&&<button type="button" title="Sawaal badal kar dobara poochein" onClick={()=>{setQ(m.content);box.current?.focus()}} disabled={busy}>Edit</button>}{m.role==='assistant'&&<><button type="button" title="Copy (tables paste into Excel / Word / WhatsApp)" onClick={()=>copy(splitSources(m.content).body,i)}>{copied===i?'Copied ✓':'Copy'}</button><button type="button" title="Download as PDF (choose Save as PDF)" onClick={()=>exportPdf(document.getElementById('ai-ans-'+i),qOf(i))}>PDF</button><button type="button" title="Download tables for Excel (.csv)" onClick={()=>exportExcel(splitSources(m.content).body)}>Excel</button></>}</div></div></div>)}
+   {!showLibrary&&!busy&&msgs.at(-1)?.role==='assistant'&&<div className="ai-follow">{FOLLOW_UPS.map(t=><button key={t} type="button" onClick={()=>ask(t)}>{t}</button>)}</div>}
    {busy&&<div className="ai-msg assistant"><span className="ai-av"><Icon name="ai" size={15}/></span><div className="ai-bubble ai-typing"><i/><i/><i/><span>Fetching your data… Please wait…</span></div></div>}
    <div ref={end}/>
   </div></div>
   <div className="ai-dock">
    {err&&<div className="error ai-err" role="alert">{err} <button type="button" onClick={()=>ask()}>Try again</button></div>}
+   {micNote&&<p className="ai-micnote" role="status">{micNote}</p>}
    <form className="ai-input" onSubmit={e=>{e.preventDefault();ask()}}>
     <span className="ai-in-ico"><Icon name="ai" size={17}/></span>
-    <textarea ref={box} rows={1} value={q} onChange={e=>setQ(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask()}}} disabled={busy} maxLength={2000} aria-label="Your question"/>
+    <textarea ref={box} rows={1} value={q} onChange={e=>setQ(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask()}}} disabled={busy} maxLength={2000} aria-label="Your question" placeholder={listening?'Sun raha hoon… boliye':'Apna sawaal likhiye…'}/>
+    {Speech&&<button type="button" className="ai-mic" aria-pressed={listening} aria-label={listening?'Stop voice typing':'Start voice typing'} title={listening?'Rokein':'Bol kar likhein'} onClick={toggleMic} disabled={busy}><Icon name="mic" size={18}/></button>}
     <button className="ai-send" disabled={busy||!q.trim()} aria-label="Send" title="Send (Enter)">{busy?<span className="ai-spin"/>:<Icon name="send" size={18}/>}</button>
    </form>
    <p className="ai-foot"><kbd>Enter</kbd> bhejo · <kbd>Shift</kbd>+<kbd>Enter</kbd> nayi line · Record ID par click karke seedha record kholiye</p>
