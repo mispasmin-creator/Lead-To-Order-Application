@@ -31,7 +31,7 @@ export function LeadPriority({value:p}){
   <span className={'clstat '+tone}>{p.eligible?p.score+' / 100 · ':''}{p.priority}</span>
   <div>{p.next}</div>
   <details>
-   <summary style={{cursor:'pointer',color:'#176b49'}}>{p.coverage}% coverage · {p.factors.length} factors</summary>
+   <summary style={{cursor:'pointer',color:'#0d4692'}}>{p.coverage}% coverage · {p.factors.length} factors</summary>
    {!p.eligible&&p.score!=null&&<div>Provisional score {p.score}/100 · unranked</div>}
    {p.factors.map(f=><div key={f.key}><b>{f.label}</b> · {f.value}<br/>{f.points}/100 × weight {f.weight}</div>)}
    <small>Weighted average of available factors only. Priority is not an order probability. As of {p.asOf} IST.</small>

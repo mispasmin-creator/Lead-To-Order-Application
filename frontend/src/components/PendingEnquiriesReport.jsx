@@ -66,10 +66,10 @@ const SOURCE_COLUMNS=[...schema.Crr.headers.map((h,i)=>['CRR - '+h,r=>r.source==
 async function downloadExcel(rows,filterText){
  const columns=[['S. No.',(_,i)=>i+1],...MAIN_COLUMNS.map(([h,k])=>[h,typeof k==='function'?k:r=>r[k]]),...SOURCE_COLUMNS];
  const empty=()=>Array(columns.length).fill(null),sheet=[];
- const title=empty();title[0]={value:'PENDING ENQUIRIES REPORT',columnSpan:columns.length,fontWeight:'bold',fontSize:16,textColor:'#FFFFFF',backgroundColor:'#14532D',align:'center',alignVertical:'center',height:28};sheet.push(title);
- const meta=empty();meta[0]={value:`Generated: ${new Date().toLocaleString('en-IN')}  |  Records: ${rows.length}${filterText?'  |  Filters: '+filterText:''}`,columnSpan:columns.length,fontStyle:'italic',textColor:'#365A48'};sheet.push(meta,empty());
- sheet.push(columns.map(([h])=>({value:h,fontWeight:'bold',textColor:'#FFFFFF',backgroundColor:'#23845B',align:'center',alignVertical:'center',wrap:true,height:34,bottomBorderColor:'#14532D',bottomBorderStyle:'thin'})));
- rows.forEach((r,ri)=>sheet.push(columns.map(([header,get])=>{let value=get(r,ri);const cell={value:value==null?'':value,alignVertical:'top',backgroundColor:ri%2?'#F6FBF8':undefined};
+ const title=empty();title[0]={value:'PENDING ENQUIRIES REPORT',columnSpan:columns.length,fontWeight:'bold',fontSize:16,textColor:'#FFFFFF',backgroundColor:'#112f56',align:'center',alignVertical:'center',height:28};sheet.push(title);
+ const meta=empty();meta[0]={value:`Generated: ${new Date().toLocaleString('en-IN')}  |  Records: ${rows.length}${filterText?'  |  Filters: '+filterText:''}`,columnSpan:columns.length,fontStyle:'italic',textColor:'#354c69'};sheet.push(meta,empty());
+ sheet.push(columns.map(([h])=>({value:h,fontWeight:'bold',textColor:'#FFFFFF',backgroundColor:'#195cb3',align:'center',alignVertical:'center',wrap:true,height:34,bottomBorderColor:'#112f56',bottomBorderStyle:'thin'})));
+ rows.forEach((r,ri)=>sheet.push(columns.map(([header,get])=>{let value=get(r,ri);const cell={value:value==null?'':value,alignVertical:'top',backgroundColor:ri%2?'#f6f8fb':undefined};
   if(header==='Offer Copy'){if(/^https?:\/\//i.test(txt(value)))return {...cell,value:`=HYPERLINK("${txt(value).replace(/"/g,'""')}","View Offer Copy")`,type:'Formula',textColor:'#0563C1',textDecoration:{underline:true}};return {...cell,value:'Not Available'}}
   if(header==='Overdue Follow-up')cell.value=value?'Yes':'No';
   if(header==='Next Follow-up Date'&&r.overdue){cell.backgroundColor='#FFC7CE';cell.textColor='#9C0006';cell.fontWeight='bold'}
@@ -81,7 +81,7 @@ async function downloadExcel(rows,filterText){
   }
   return cell;
  })));
- sheet.push(empty());const summary=empty();summary[0]={value:'Total Pending Enquiries',fontWeight:'bold',backgroundColor:'#D9EAD3'};summary[1]={value:rows.length,type:Number,fontWeight:'bold',backgroundColor:'#D9EAD3'};summary[3]={value:'Total Expected Value',fontWeight:'bold',backgroundColor:'#D9EAD3'};summary[4]={value:rows.reduce((t,r)=>t+(Number(r.expectedValue)||0),0),type:Number,format:'₹#,##0.00',fontWeight:'bold',backgroundColor:'#D9EAD3'};sheet.push(summary);
+ sheet.push(empty());const summary=empty();summary[0]={value:'Total Pending Enquiries',fontWeight:'bold',backgroundColor:'#d1ddec'};summary[1]={value:rows.length,type:Number,fontWeight:'bold',backgroundColor:'#d1ddec'};summary[3]={value:'Total Expected Value',fontWeight:'bold',backgroundColor:'#d1ddec'};summary[4]={value:rows.reduce((t,r)=>t+(Number(r.expectedValue)||0),0),type:Number,format:'₹#,##0.00',fontWeight:'bold',backgroundColor:'#d1ddec'};sheet.push(summary);
  const excelColumn=n=>{let out='';for(;n;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out};
  const filterRef=`A4:${excelColumn(columns.length)}${Math.max(4,rows.length+4)}`;
  const autoFilterFeature={files:{transform:{'xl/worksheets/sheet{id}.xml':{transform:xml=>xml.replace('</sheetData>',`</sheetData><autoFilter ref="${filterRef}"/>`)}}}};
