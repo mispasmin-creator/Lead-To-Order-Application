@@ -1595,11 +1595,6 @@ function aiCheckedTool_(name,args){
   return {sources,error:'Could not verify the requested data.'};
  }finally{AI_READS_=null;}
 }
-function aiSourceNote_(sources){
- const latest=new Map();
- sources.forEach(s=>latest.set(s.source+' '+s.status,s));
- return Array.from(latest.values()).map(s=>s.source+' ('+s.status+', '+s.checkedAt+')').join('; ');
-}
 // A routing decision is not an authorization grant. No client-supplied mode,
 // source, prior assistant answer or tool argument can serve as evidence.
 function aiRecordReference_(text){
@@ -1654,7 +1649,6 @@ function aiAsk(p){
  const hist=Array.isArray(p.history)?p.history.slice(-10).filter(m=>m&&m.role==='user'&&typeof m.content==='string').map(m=>({role:'user',content:m.content.slice(0,4000)})):[];
  const sources=[];
  function finish(answer,status){
-  if(sources.length)answer+='\n\nSources checked (UTC) — '+aiSourceNote_(sources);
   aiAudit_(requestId,p,model,status,trace,answer,'',started);
   return {answer,model,requestId,sources};
  }
@@ -1692,14 +1686,17 @@ function aiAsk(p){
     try{args=JSON.parse(tc.function.arguments||'{}');}catch(e){blocked=true;continue;}
     const out=aiCheckedTool_(tc.function.name,args);
     sources.push(...out.sources);
-    trace.push({name:tc.function.name,args,summary:aiAuditSummary_(out.data||out)});
-    if(out.error){blocked=true;continue;}
+    trace.push({name:tc.function.name,args,summary:aiAuditSummary_(out.data||out),failed:Boolean(out.error)});
+    // Data that could not be read blocks the answer. A wrong lookup (e.g. an unknown module name left over from an earlier
+    // question) read nothing, so it does not throw away the reads that did work (checked after this turn's calls).
+    if(out.error){if(out.sources.some(s=>s.status==='unavailable'))blocked=true;
+     messages.push({role:'tool',tool_call_id:tc.id,content:JSON.stringify({error:out.error+' Nothing was read by this call. Never state anything about it; if the question needs it, say that part could not be checked.'})});continue;}
     let txt=JSON.stringify(out);
     if(txt.length>40000)txt=txt.slice(0,40000)+'...(truncated)';
     messages.push({role:'tool',tool_call_id:tc.id,content:txt});
    }
    // Never ask the model to reconstruct missing numbers from the conversation.
-   if(blocked){
+   if(blocked||!trace.some(t=>!t.failed)){
     const failed=sources.some(s=>s.status==='unavailable'),partial=failed&&sources.some(s=>s.status==='available');
     const reason=partial?'Partial data available.':failed?'Data unavailable.':'The requested data could not be verified for your access or filters.';
     return finish(reason+' I cannot confirm the requested results. '+(failed?'Please retry later.':'Please check the module and filters.'),partial?'Partial':failed?'Unavailable':'Unverified');
@@ -1708,7 +1705,7 @@ function aiAsk(p){
   }
   if(String(msg.content||'').trim()==='CLARIFY')return finish(aiClarify_(route),'Clarification');
   // The classifier and the answering model can pick different reads: make each missed read happen once before giving up.
-  const missing=required.find(name=>!trace.some(t=>t.name===name));
+  const missing=required.find(name=>!trace.some(t=>t.name===name&&!t.failed));
   if(missing&&!forced.has(missing)&&round<5){forced.add(missing);force={type:'function',function:{name:missing}};continue;}
   if(!sources.length||missing)return finish('I could not verify this request against an authorized data source. Please specify the module and filters.','Unverified');
   return finish(String(msg.content||'').trim(),'Success');}

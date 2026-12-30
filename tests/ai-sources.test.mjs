@@ -46,11 +46,13 @@ function app({sheets={},account=user,provider}={}){
  return {ask,reads,audit,messages,ctx};
 }
 
+const read=(r,name,status)=>r.sources.some(s=>s.source.endsWith(name)&&s.status===status);
 test('verified sheet rows stay scoped by firm and salesperson',()=>{
  const a=app({account:{...user,firms:'A',salesPerson:'Sam'},sheets:{Lead:[lead('A','Sam'),lead('B','Sam'),lead('A','Jo')]}});
  const r=a.ask('overview',{module:'Lead'});
  assert.equal(a.messages[0].data[0].total_records,1);
- assert.match(r.answer,/Google Sheets \/ Lead \(available, .*Z\)/);
+ assert.ok(read(r,'Google Sheets / Lead','available'));
+ assert.doesNotMatch(r.answer,/Sources checked|Google Sheets/);
  assert.ok(Number.isFinite(Date.parse(r.sources[0].checkedAt)));
 });
 test('successful empty reads allow a verified zero',()=>{
@@ -63,7 +65,8 @@ test('successful empty reads allow a verified zero',()=>{
 test('sheet failure or malformed results never reach the model',()=>{
  for(const sheets of [{},{Lead:null},{Lead:[{}]}]){
   const a=app({sheets}),r=a.ask('overview',{module:'Lead'});
-  assert.match(r.answer,/Data unavailable.*[\s\S]*Lead \(unavailable/);
+  assert.match(r.answer,/Data unavailable/);
+  assert.ok(read(r,'Lead','unavailable'));
   assert.doesNotMatch(r.answer,/999|private-detail|model output|zero records/);
   assert.equal(a.messages.length,0);
  }
@@ -72,8 +75,8 @@ test('partial overview names both sources, blocks totals and resets for retry',(
  const a=app({sheets:{Crr:[]}});
  const r=a.ask('overview');
  assert.match(r.answer,/Partial data available/);
- assert.match(r.answer,/Lead \(unavailable/);
- assert.match(r.answer,/Crr \(available/);
+ assert.ok(read(r,'Lead','unavailable'));
+ assert.ok(read(r,'Crr','available'));
  assert.equal(a.messages.length,0);
  assert.equal(a.audit[0][3],'Partial');
  assert.equal(a.ask('overview',{module:'Crr'}).sources.length,1);
@@ -81,7 +84,7 @@ test('partial overview names both sources, blocks totals and resets for retry',(
 test('Supabase provider errors and invalid bodies are not empty data',()=>{
  for(const response of [[503,'private-detail'],[200,''],[200,'{}'],[200,'[null]']]){
   const a=app({provider:()=>response}),r=a.ask('o2c_orders');
-  assert.match(r.answer,/Supabase \/ ORDER RECEIPT \(unavailable/);
+  assert.ok(read(r,'Supabase / ORDER RECEIPT','unavailable'));
   assert.doesNotMatch(r.answer,/private-detail|model output/);
   assert.equal(a.messages.length,0);
  }
@@ -90,7 +93,7 @@ test('a caught secondary Supabase failure still blocks a combined answer',()=>{
  const a=app({provider:url=>url.includes('retention')?[500,'error']:[200,'[]']});
  const r=a.ask('o2c_payments');
  assert.match(r.answer,/Partial data available/);
- assert.match(r.answer,/po_retention_records \(unavailable/);
+ assert.ok(read(r,'po_retention_records','unavailable'));
  assert.equal(a.messages.length,0);
 });
 test('unauthorized tools disclose no source names and issue no reads',()=>{
@@ -129,7 +132,7 @@ test('missing field visit tab cannot trigger automatic sheet creation during AI 
  a.ctx.listRows_=a.ctx.direct_list_;
  const r=a.ask('overview',{module:'Field Visit'});
  assert.equal(writes,0);
- assert.match(r.answer,/Field Visit \(unavailable/);
+ assert.ok(read(r,'Field Visit','unavailable'));
 });
 test('restricted KYC queries never read unscoped rows',()=>{
  const a=app({account:{...user,firms:'A',modules:'AI Assistant, Customer Kyc'}});

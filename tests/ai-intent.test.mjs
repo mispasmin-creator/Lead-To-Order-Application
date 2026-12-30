@@ -50,7 +50,8 @@ test('analysis and mixed queries require current authorized data',()=>{
  for(const intent of ['analysis','mixed']){
   const a=app([route(intent,{requiredTools:['overview']}),tool(),{content:'Verified response'}]);
   const r=a.ask(intent==='mixed'?'Draft an email with our actual lead count':'Analyze our leads and recommend next steps');
-  assert.match(r.answer,/Verified response.*[\s\S]*Google Sheets/);
+  assert.equal(r.answer,'Verified response');
+  assert.match(r.sources[0].source,/Google Sheets/);
   assert.equal(JSON.parse(a.calls.at(-1).messages.at(-1).content).data[0].total_records,1);
   assert.match(a.calls[1].messages[0].content,/explain recommendations/);
  }
@@ -132,4 +133,16 @@ test('H08 stops a failed mixed request before any draft is generated',()=>{
  const a=app([route('mixed'),tool('overview',{module:'Crr'})],{...account,modules:'AI Assistant, Crr'});
  assert.match(a.ask('Draft with CRR figures').answer,/Data unavailable/);
  assert.equal(a.calls.length,2);
+});
+test('a wrong extra lookup does not throw away the data that was read',()=>{
+ const stray={tool_calls:[{id:'y',type:'function',function:{name:'overview',arguments:'{"module":"Visit"}'}}]};
+ const a=app([route('data',{requiredTools:['overview']}),tool(),stray,{content:'Verified response'}]);
+ const r=a.ask('How many leads?');
+ assert.match(r.answer,/^Verified response/);
+ assert.match(a.calls[3].messages.at(-1).content,/Nothing was read by this call/);
+});
+test('a required read that only failed still gives no answer',()=>{
+ const stray={tool_calls:[{id:'y',type:'function',function:{name:'overview',arguments:'{"module":"Visit"}'}}]};
+ const a=app([route('data',{requiredTools:['overview']}),stray,{content:'fabricated'},stray,{content:'fabricated'}]);
+ assert.doesNotMatch(a.ask('How many leads?').answer,/fabricated/);
 });

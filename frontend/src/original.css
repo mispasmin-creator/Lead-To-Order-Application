@@ -1087,9 +1087,6 @@ button.assistant-launch:active,.assistant-popup .ai-top:active{cursor:grabbing}
 .original-layout .ai-page .ai-chips button[aria-pressed=true]{background:var(--ai-primary);border-color:var(--ai-primary);color:#fff}
 .ai-follow{padding-left:40px}
 .ai-none{text-align:center;color:var(--ai-muted);font-size:13.5px}
-.ai-sources{margin:4px 6px 0;font-size:11.5px;color:var(--ai-muted)}
-.ai-sources summary{cursor:pointer;background:transparent!important;color:inherit!important;padding:0}
-.ai-sources p{margin:4px 0 0;line-height:1.45;overflow-wrap:anywhere}
 .original-layout .ai-page .ai-mic{flex:none;width:42px;height:42px;padding:0;display:grid;place-items:center;border:1px solid var(--ai-line);border-radius:13px;background:#fff;color:var(--ai-primary);cursor:pointer}
 .original-layout .ai-page .ai-mic[aria-pressed=true]{background:#dc2626;border-color:#dc2626;color:#fff}
 .ai-micnote{max-width:900px;margin:0 auto 6px;font-size:12.5px;color:#b91c1c}
