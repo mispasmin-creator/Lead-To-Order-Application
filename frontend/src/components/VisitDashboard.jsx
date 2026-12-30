@@ -34,8 +34,8 @@ function inView(x,k){const t=day(new Date()),in14=day(new Date(Date.now()+14*864
 
 // PDF: print the given rows in a clean page (browser "Save as PDF")
 function printPdf(title,rows){const f=document.createElement('iframe');f.style.cssText='position:fixed;width:0;height:0;border:0';document.body.appendChild(f);
- const head=['Visit No.','Party','Sales person','Planned','Done on','Status','Person met','Potential','Method','Next visit','Review'];
- const body=rows.map(x=>[x.id,x.party,x.person,show(x.planned),x.actual?show(x.actual):'—',STATE[x.state][0],x.met||'—',x.pot||'—',x.method||'—',show(x.next),x.reviewed?(x.review||'Reviewed'):x.state==='done'?'Pending':'—']);
+ const head=['Visit No.','Party','Sales person','Planned','Done on','Status','Person met','Visit Remark','Potential','Method','Next visit','Review'];
+ const body=rows.map(x=>[x.id,x.party,x.person,show(x.planned),x.actual?show(x.actual):'—',STATE[x.state][0],x.met||'—',x.remarks||'—',x.pot||'—',x.method||'—',show(x.next),x.reviewed?(x.review||'Reviewed'):x.state==='done'?'Pending':'—']);
  f.contentDocument.write('<html><head><title>'+esc(title)+'</title><style>body{font-family:Calibri,Arial,sans-serif;color:#111;margin:24px}h1{font-size:20px;margin:0 0 4px}p{color:#555;margin:0 0 14px;font-size:12px}table{border-collapse:collapse;width:100%;font-size:11px}th,td{border:1px solid #cfd8d3;padding:5px 6px;text-align:left;vertical-align:top}th{background:#e9f6ee}</style></head><body><h1>'+esc(title)+'</h1><p>Printed '+esc(show(new Date()))+' · '+rows.length+' visits</p><table><thead><tr>'+head.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table></body></html>');
  f.contentDocument.close();setTimeout(()=>{f.contentWindow.focus();f.contentWindow.print();setTimeout(()=>f.remove(),1500)},300);}
 
@@ -54,7 +54,7 @@ export function VisitDashboard({onReview}){
  const all=(rows||[]).filter(x=>kind==='both'||x.kind===kind),ql=q.trim().toLowerCase();
  const people=Array.from(new Set(all.map(x=>x.person).filter(Boolean))).sort();
  const methods=Array.from(new Set(all.map(x=>x.method).filter(Boolean))).sort();
- const base=all.filter(x=>(!person||x.person===person)&&(!pot||x.pot===pot)&&(!method||x.method===method)&&(!from||(x.planned&&day(x.planned)>=from))&&(!to||(x.planned&&day(x.planned)<=to))&&(!ql||[x.id,x.party,x.firm,x.person,x.met,x.vendor,x.req,x.source,x.purpose].join(' ').toLowerCase().includes(ql)));
+ const base=all.filter(x=>(!person||x.person===person)&&(!pot||x.pot===pot)&&(!method||x.method===method)&&(!from||(x.planned&&day(x.planned)>=from))&&(!to||(x.planned&&day(x.planned)<=to))&&(!ql||[x.id,x.party,x.firm,x.person,x.met,x.remarks,x.vendor,x.req,x.source,x.purpose].join(' ').toLowerCase().includes(ql)));
  const count=k=>base.filter(x=>inView(x,k)).length;
  const shown=base.filter(x=>inView(x,view)).sort((a,b)=>view==='completed'||view==='review'||view==='missing'?(b.actual||0)-(a.actual||0):(a.planned||9e15)-(b.planned||9e15));
  const label=(VIEWS.find(v=>v[0]===view)||[])[1];
@@ -64,7 +64,7 @@ export function VisitDashboard({onReview}){
  // all sheet columns (30), in sheet order
  const single=kind!=='both',heads=single?(headsBy[kind]||[]):[],cols=single?Array.from({length:Math.max(heads.length,kind==='Field Visit'?52:30)},(_,i)=>i):[];
  const M=kind==='Field Visit'?FC:C;
- const BOTH=['Visit No.','Type','Party','Sales person','Planned','Done on','Person met','Potential','Next visit'];
+ const BOTH=['Visit No.','Type','Party','Sales person','Planned','Done on','Person met','Visit Remark','Potential','Next visit'];
  const cell=(x,i)=>{const raw=String(x.vals[i]??'').trim();if(!raw)return '—';
   if(i===M.id)return <b>{raw}</b>;
   if(i===M.planned)return show(x.planned);
@@ -81,7 +81,7 @@ export function VisitDashboard({onReview}){
   <div className="cards vd-cards">{cards.map(([a,k,n])=><article key={k} className={'vd-card'+(view===k?' on':'')} role="button" tabIndex={0} onClick={()=>setView(k)} onKeyDown={e=>{if(e.key==='Enter')setView(k)}}>{a}<strong>{rows?n:'…'}</strong></article>)}</div>
   <div className="tabs vd-views" role="tablist">{VIEWS.map(([k,l])=><button key={k} role="tab" aria-selected={view===k} className={view===k?'on':''} onClick={()=>setView(k)}>{l}<span>{count(k)}</span></button>)}</div>
   <div className="toolbar">
-   <input aria-label="Search visits" placeholder="Search visit, party, person met…" value={q} onChange={e=>setQ(e.target.value)}/>
+   <input aria-label="Search visits" placeholder="Search visit, party, person met, remark…" value={q} onChange={e=>setQ(e.target.value)}/>
    <select aria-label="Sales person" value={person} onChange={e=>setPerson(e.target.value)}><option value="">All sales persons</option>{people.map(p=><option key={p}>{p}</option>)}</select>
    <select aria-label="Sales potential" value={pot} onChange={e=>setPot(e.target.value)}><option value="">Any potential</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select>
    <select aria-label="Reporting method" value={method} onChange={e=>setMethod(e.target.value)}><option value="">Any method</option>{methods.map(m=><option key={m}>{m}</option>)}</select>
@@ -94,7 +94,7 @@ export function VisitDashboard({onReview}){
     <td className="acts"><button className="mini go" onClick={()=>setOpen(x)}>View</button></td>
     <td><span className={'clstat '+STATE[x.state][1]}>{STATE[x.state][0]}</span>{x.missing&&<span className="clstat ordernotreceived vd-miss">Report missing</span>}</td>
     {single?cols.map(i=><td key={i} className={i===M.planned&&x.state==='overdue'?'late':''}>{cell(x,i)}</td>)
-     :[<b key="a">{x.id}</b>,x.kind,x.party||x.firm||'—',x.person||'—',<span key="p" className={x.state==='overdue'?'late':''}>{show(x.planned)}</span>,x.actual?show(x.actual):'—',x.met||'—',x.pot?<span key="q" className={'vd-pot '+x.pot.toLowerCase()}>{x.pot}</span>:'—',show(x.next)].map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody></table>
+     :[<b key="a">{x.id}</b>,x.kind,x.party||x.firm||'—',x.person||'—',<span key="p" className={x.state==='overdue'?'late':''}>{show(x.planned)}</span>,x.actual?show(x.actual):'—',x.met||'—',x.remarks?<div key="r" className="vd-remark" title={x.remarks}>{x.remarks}</div>:'—',x.pot?<span key="q" className={'vd-pot '+x.pot.toLowerCase()}>{x.pot}</span>:'—',show(x.next)].map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody></table>
    {!shown.length&&<p className="empty">{busy||!rows?'Loading…':'No visits to show'}</p>}{shown.length>300&&<p className="empty">Showing first 300 of {shown.length} - use the filters.</p>}</div>
   {open&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setOpen(null)}}><form className="modal vd-modal" role="dialog" aria-modal="true" aria-label={'Visit '+open.id} onSubmit={e=>e.preventDefault()}>
    <div className="formhead"><h2>{open.id} · {open.party||open.firm}</h2><button type="button" className="x" aria-label="Close" onClick={()=>setOpen(null)}><Icon name="close" size={16}/></button></div>

@@ -1116,3 +1116,20 @@ button.assistant-launch:active,.assistant-popup .ai-top:active{cursor:grabbing}
 .assistant-full .ai-starters button small{white-space:normal;overflow:visible}
 .original-layout .ai-page .ai-input textarea,.original-layout .ai-page .ai-input textarea:focus{border:0!important;box-shadow:none!important;outline:0!important;background:transparent!important;margin:0}
 @media(max-width:760px){.assistant-full .ai-hero .ai-logo{display:none}.assistant-full .ai-hero h2{font-size:19px}.assistant-full .ai-chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}.assistant-full .ai-chips button{flex:none;white-space:nowrap}}
+
+/* ---- AI Assistant on phones ---- */
+/* the common phone rule makes .headact full width: here it must stay next to the title, on one row */
+@media(max-width:760px){.original-layout .ai-page .headact{width:auto;flex-wrap:nowrap;gap:4px!important}
+ .original-layout .ai-page .headact button{min-height:36px;padding-block:0;white-space:nowrap}
+ .assistant-full .ai-page .ai-top{background:transparent}
+ .original-layout .ai-page .ai-meta button{min-height:32px;padding-inline:10px}
+ .original-layout.nav-open .assistant-launch{display:none}}
+.assistant-popup .ai-page .ai-starters{grid-template-columns:minmax(0,1fr)}
+.assistant-popup .ai-starters button small{white-space:normal;overflow:visible}
+/* phone held sideways: give the height to the chat */
+@media(max-height:500px){.ai-page .ai-top{padding-block:6px}.ai-page .ai-foot{display:none}}
+/* small phone popup: five buttons hide the title; the full page is one tap away in the menu */
+@media(max-width:420px){.original-layout .assistant-popup .ai-page .headact button[aria-label="Open full page"]{display:none}
+ .assistant-popup .ai-live{display:none}}
+/* Visit Dashboard: long remarks wrap, at most three lines (full text in the tooltip and in View) */
+.original-layout .vd-remark{min-width:220px;max-width:340px;white-space:normal;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

@@ -1877,7 +1877,7 @@ function briefingPreview(){
 }
 // Future time trigger only. Never exposed through the API.
 function dailyBriefingTick(){
- if(aiProp_('BRIEF_ENABLED')!=='true')return;
+ if(aiProp_('BRIEF_ENABLED')!=='true'||waSunday_())return;
  return briefRun_(briefConfig_(),false,new Date());
 }
 // Optional relay preserves Meta's original raw UTF-8 body and signature.
@@ -1977,6 +1977,8 @@ function waTemplate_(to,params,buttons,name){const c=waCfg_();const comps=[{type
  if(buttons&&waOn_('WA_BUTTONS'))buttons.forEach((pl,i)=>comps.push({type:'button',sub_type:'quick_reply',index:String(i),parameters:[{type:'payload',payload:String(pl).slice(0,250)}]}));
  return waPost_({messaging_product:'whatsapp',to:to,type:'template',template:{name:name||c.template,language:{code:c.lang},components:comps}});}
 function waText_(to,body){return waPost_({messaging_product:'whatsapp',to:to,type:'text',text:{body:String(body).slice(0,4000)}});}
+// Sunday (IST) is a holiday: nothing is sent automatically. Buttons in the app and replies to a user's own message still work.
+const waSunday_=()=>Utilities.formatDate(new Date(),CFG.tz,'u')==='7';
 const waLongDate_=d=>Utilities.formatDate(d,CFG.tz,'dd MMMM yyyy');
 // KYC contact of a party: "Name (Designation) 98xxxx"
 function waContact_(party){try{const c=DIRECT_SCHEMA[KYC_.sheet],r=aiRows_(KYC_.sheet).find(x=>sameParty_(x.values[KYC_.party-1],party));if(!r)return '-';const v=r.values;return [v[3],v[5]?'('+v[5]+')':'',v[4]].map(x=>String(x||'').trim()).filter(Boolean).join(' ')||'-';}catch(e){return '-';}}
@@ -2035,7 +2037,7 @@ function waVisit(p){if(!canSheet_(VISIT_.sheet))throw Error('You do not have acc
  const r=s.getRange(row,1,1,c.width),v=r.getDisplayValues()[0];if(!v[VISIT_.id-1])throw Error('Visit not found');waVisitActor_(VISIT_.sheet,v);const res=waVisitSend_(v,r.getValues()[0],'Manual');if(!res.ok)throw Error(res.error);return {sent:true,to:'+'+res.to};}
 // new visit created by the KYC automation -> tell the sales person (never blocks saving)
 // A visit planned for a later day is NOT messaged now (the template says "Today's visit plan"): the daily reminder sends it on its planned date.
-function waNewVisit_(row){if(!waReady_()||!waOn_('NEW_VISIT_MESSAGE'))return;try{const c=DIRECT_SCHEMA[VISIT_.sheet],r=direct_sheet_(VISIT_.sheet).getRange(row,1,1,c.width),v=r.getDisplayValues()[0],raw=r.getValues()[0];
+function waNewVisit_(row){if(waSunday_()||!waReady_()||!waOn_('NEW_VISIT_MESSAGE'))return;try{const c=DIRECT_SCHEMA[VISIT_.sheet],r=direct_sheet_(VISIT_.sheet).getRange(row,1,1,c.width),v=r.getDisplayValues()[0],raw=r.getValues()[0];
  const d=raw[VISIT_.planned-1] instanceof Date?raw[VISIT_.planned-1]:parseDayFirst_(raw[VISIT_.planned-1],v[VISIT_.planned-1]),day=d?Utilities.formatDate(d,CFG.tz,'yyyyMMdd'):'';
  if(day&&day>Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd'))return; // future visit -> reminder on that day
  waVisitSend_(v,raw,'New');}catch(e){console.log('WhatsApp new-visit message failed: '+e.message);}}
@@ -2087,6 +2089,7 @@ function sendHareramNow(){if(!waReady_())throw Error('WhatsApp is not set up');
  const msg='Overdue visits: '+list.length+' | '+(lines.join(' | ')||'nothing to send');console.log(msg);return msg;}
 /** Daily (time trigger): visits due today + overdue visits that are not done yet. Also runnable from the editor. */
 function sendVisitReminders(){if(!waReady_()){const m='WhatsApp not set up (WA_TOKEN, WA_PHONE_ID, WA_TEMPLATE in the "'+WA_SETUP_SHEET+'" sheet)';console.log(m);return m;}
+ if(waSunday_()){const m='Sunday - no reminders are sent. Due and overdue visits go on Monday.';console.log(m);return m;}
  if(!waOn_('DAILY_REMINDERS')){const m='Daily reminders are switched off (DAILY_REMINDERS = No)';console.log(m);return m;}
  const c=DIRECT_SCHEMA[VISIT_.sheet],s=direct_sheet_(VISIT_.sheet),today=Utilities.formatDate(new Date(),CFG.tz,'yyyyMMdd');
  const synced=syncDueKycVisits_(s,today),last=s.getLastRow(),book=waBook_();
