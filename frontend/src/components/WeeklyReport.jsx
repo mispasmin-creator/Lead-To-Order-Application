@@ -131,18 +131,18 @@ function report(B,who,w0){
 }
 
 // ------------------------------------------------------------------ small charts (system colours)
-function Bar({label,value,max,color,right}){return <div className="d-bar"><span title={label}>{label}</span><div className="d-bg"><div style={{width:(max?value/max*100:0)+'%',background:color||'linear-gradient(90deg,#86b1e9,#2473db)'}}/></div><b>{right||value}</b></div>}
+function Bar({label,value,max,color,right}){return <div className="d-bar"><span title={label}>{label}</span><div className="d-bg"><div style={{width:(max?value/max*100:0)+'%',background:color||'linear-gradient(90deg,#6fd3a1,#2fa26c)'}}/></div><b>{right||value}</b></div>}
 function Donut({parts,center,sub}){const tot=parts.reduce((a,p)=>a+p.v,0);let acc=0;
- const bg=tot?'conic-gradient('+parts.map(p=>{const a=acc/tot*100;acc+=p.v;return p.c+' '+a+'% '+acc/tot*100+'%'}).join(',')+')':'#e3e9f0';
+ const bg=tot?'conic-gradient('+parts.map(p=>{const a=acc/tot*100;acc+=p.v;return p.c+' '+a+'% '+acc/tot*100+'%'}).join(',')+')':'#e4efe8';
  return <div className="d-donutw"><div className="d-donut" style={{background:bg}}><div><b>{center}</b><small>{sub}</small></div></div><ul>{parts.map(p=><li key={p.l}><i style={{background:p.c}}/>{p.l}<b>{p.v}</b></li>)}</ul></div>}
 function TrendChart({weeks,series}){
  const W=640,H=210,pl=30,pb=28,pt=10,pr=8,iw=W-pl-pr,ih=H-pb-pt,max=Math.max(1,...weeks.flatMap(w=>series.map(s=>w[s.k]||0)));
  const step=Math.max(1,Math.ceil(max/4)),top=step*4,gw=iw/weeks.length,bw=Math.min(16,(gw-8)/series.length);
  return <div><svg viewBox={`0 0 ${W} ${H}`} className="wr-svg" role="img" aria-label="Weekly trend">
-  {[0,1,2,3,4].map(i=>{const y=pt+ih-i/4*ih;return <g key={i}><line x1={pl} x2={W-pr} y1={y} y2={y} stroke="#e3e9f0"/><text x={pl-6} y={y+4} textAnchor="end" fontSize="10" fill="#78879a">{i*step}</text></g>})}
+  {[0,1,2,3,4].map(i=>{const y=pt+ih-i/4*ih;return <g key={i}><line x1={pl} x2={W-pr} y1={y} y2={y} stroke="#e4efe8"/><text x={pl-6} y={y+4} textAnchor="end" fontSize="10" fill="#6f8a7c">{i*step}</text></g>})}
   {weeks.map((w,i)=>{const gx=pl+i*gw+(gw-bw*series.length)/2;return <g key={i}>
    {series.map((s,j)=>{const val=w[s.k]||0,h=val/top*ih;return <rect key={s.k} x={gx+j*bw} y={pt+ih-h} width={bw-2} height={Math.max(h,val?2:0)} rx="3" fill={s.c}><title>{s.l}: {val} (week of {w.label})</title></rect>})}
-   <text x={pl+i*gw+gw/2} y={H-9} textAnchor="middle" fontSize="10" fill={w.cur?'#122641':'#78879a'} fontWeight={w.cur?'bold':'normal'}>{w.label}</text></g>})}
+   <text x={pl+i*gw+gw/2} y={H-9} textAnchor="middle" fontSize="10" fill={w.cur?'#143f2f':'#6f8a7c'} fontWeight={w.cur?'bold':'normal'}>{w.label}</text></g>})}
  </svg><div className="wr-legend">{series.map(s=><span key={s.k}><i style={{background:s.c}}/>{s.l}</span>)}</div></div>}
 function Delta({cur,prev,invert}){if(prev==null)return null;const d=cur-prev;if(!d)return <span className="wr-d flat">= same as last week</span>;const good=invert?d<0:d>0;return <span className={'wr-d '+(good?'up':'down')}>{d>0?'▲':'▼'} {Math.abs(d)} vs last week</span>}
 function Kpi({k,v,s,t,ic,bar,delta}){return <article className={'k-'+t}><div className="k-top"><span>{k}</span><i className="k-ic"><Icon name={ic} size={17}/></i></div><strong>{v}</strong><small>{s}</small>{delta}{bar!==undefined&&<div className="k-bar"><div style={{width:Math.min(100,Math.round((bar||0)*100))+'%'}}/></div>}</article>}
@@ -220,7 +220,7 @@ export function WeeklyReport({user}){
   {insights.length>0&&<div className="d-card d-small wr-ins"><h3>Highlights</h3><ul>{insights.map(([t,s],i)=><li key={i}><span className={'pill '+t}>{t==='g'?'Good':t==='r'?'Watch':t==='a'?'Action':'Info'}</span>{s}</li>)}</ul></div>}
   <div className="d-pair">
    <Card title="Last 8 weeks" sub="Leads, offers sent, orders won and lost per week"><TrendChart weeks={trend} series={[{k:'leads',l:'Leads',c:BLUE},{k:'sent',l:'Offers sent',c:AMBER},{k:'won',l:'Orders won',c:GREEN},{k:'lost',l:'Orders lost',c:RED}]}/></Card>
-   <Card title="Overall funnel" sub="Lead → enquiry → offer → order (all time)">{funnel.map((f,i)=><Bar key={f[0]} label={f[0]} value={f[1]} max={Math.max(1,...funnel.map(x=>x[1]))} color={i===4?'linear-gradient(90deg,#86b1e9,#2473db)':'linear-gradient(90deg,#9db8f5,#3557c5)'} right={f[1]+(i&&funnel[i-1][1]?' · '+Math.min(100,pctOf(f[1],funnel[i-1][1]))+'%':'')}/>)}</Card>
+   <Card title="Overall funnel" sub="Lead → enquiry → offer → order (all time)">{funnel.map((f,i)=><Bar key={f[0]} label={f[0]} value={f[1]} max={Math.max(1,...funnel.map(x=>x[1]))} color={i===4?'linear-gradient(90deg,#6fd3a1,#2fa26c)':'linear-gradient(90deg,#9db8f5,#3557c5)'} right={f[1]+(i&&funnel[i-1][1]?' · '+Math.min(100,pctOf(f[1],funnel[i-1][1]))+'%':'')}/>)}</Card>
   </div>
   <div className="d-grid wr-g3">
    <Card title="Pending lead ageing" sub="Days since the lead was received">{ageBuckets.map(b=><Bar key={b.l} label={b.l} value={b.v} max={Math.max(1,...ageBuckets.map(x=>x.v))} color={b.c}/>)}</Card>

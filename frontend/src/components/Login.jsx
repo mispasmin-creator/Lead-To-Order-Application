@@ -1,6 +1,7 @@
 import {React,useState,useEffect,useRef} from '../runtime.js';
 import {call,setSession} from '../services/api.js';
 import {Icon} from './Icon.jsx';
+import './Login.css';
 
 // Google Identity Services script, loaded only when Google sign-in is set up (GOOGLE_CLIENT_ID in Script Properties)
 let gisLoad=null;
@@ -10,32 +11,49 @@ function loadGis(){if(window.google?.accounts?.id)return Promise.resolve();if(!g
 // The login stays saved on this device (see SESSION_DAYS in Code.gs) until Log out.
 export function Login({onLogin,message}){
  const [mode,setMode]=useState('loading'),[f,setF]=useState({username:'',password:'',name:'',confirm:''}),[busy,setBusy]=useState(false),[error,setError]=useState(message||''),[show,setShow]=useState(false),[gid,setGid]=useState('');
- const gBtn=useRef(null);
+ const gBtn=useRef(null),sending=useRef(false); // sending: blocks a second submit before the screen has re-drawn
  useEffect(()=>{call('authStatus').then(r=>{setMode(r.hasUsers?'login':'setup');setGid(r.googleClientId||'')}).catch(e=>{setMode('login');setError(e.message)})},[]);
  useEffect(()=>{if(!gid||mode!=='login')return;let live=true;
   loadGis().then(()=>{if(!live||!gBtn.current)return;
-   window.google.accounts.id.initialize({client_id:gid,ux_mode:'popup',auto_select:false,callback:async resp=>{setError('');setBusy(true);try{const r=await call('googleLogin',{credential:resp.credential});setSession(r);onLogin(r)}catch(x){setError(x.message)}finally{setBusy(false)}}});
+   window.google.accounts.id.initialize({client_id:gid,ux_mode:'popup',auto_select:false,callback:resp=>signIn('googleLogin',{credential:resp.credential})});
    gBtn.current.innerHTML='';window.google.accounts.id.renderButton(gBtn.current,{theme:'outline',size:'large',text:'signin_with',shape:'pill',width:Math.min(360,gBtn.current.offsetWidth||320)});
   }).catch(e=>{if(live)setError(e.message)});return ()=>{live=false}},[gid,mode]);
  const set=k=>e=>setF(o=>({...o,[k]:e.target.value}));
- async function submit(e){e.preventDefault();if(busy)return;setError('');
+ async function signIn(action,payload){if(sending.current)return;sending.current=true;setError('');setBusy(true);
+  try{const r=await call(action,payload);setSession(r);onLogin(r)}catch(x){setError(x.message)}finally{sending.current=false;setBusy(false)}}
+ function submit(e){e.preventDefault();if(sending.current)return;
   if(mode==='setup'&&f.password!==f.confirm){setError('Passwords do not match');return}
-  setBusy(true);try{const r=await call(mode==='setup'?'setupFirstAdmin':'login',{username:f.username,password:f.password,name:f.name});setSession(r);onLogin(r)}catch(x){setError(x.message)}finally{setBusy(false)}}
+  signIn(mode==='setup'?'setupFirstAdmin':'login',{username:f.username,password:f.password,name:f.name});}
  const [caps,setCaps]=useState(false);
- return <div className="login-page lg3">
-  <form className="login-card" onSubmit={submit}>
-   <div className="login-brand"><span className="bm logo"><img src="/logo.png" alt="Company logo"/></span><div><b>Passary Refractories</b><small></small></div></div><h1>{mode==='setup'?'Create admin account':'Welcome back'}</h1>
-   <p className="login-sub">{mode==='setup'?'No users exist yet. Create the first Admin to get started.':'Log in with your username and password.'}</p>
-   {error&&<div className="login-err" role="alert">{error}</div>}
-   {mode==='loading'?<p className="login-sub">Loading…</p>:<>
-    {mode==='setup'&&<label>Full name<input value={f.name} onChange={set('name')} autoComplete="name"/></label>}
-    <label>Username<div className="login-in"><Icon name="user" size={16}/><input required autoFocus minLength={3} value={f.username} onChange={set('username')} autoComplete="username" placeholder="your.username"/></div></label>
-    <label>Password<div className="login-in"><Icon name="lock" size={16}/><input required minLength={mode==='setup'?6:1} type={show?'text':'password'} value={f.password} onChange={set('password')} onKeyUp={e=>setCaps(Boolean(e.getModifierState&&e.getModifierState('CapsLock')))} autoComplete={mode==='setup'?'new-password':'current-password'}/><button type="button" className="login-eye" onClick={()=>setShow(s=>!s)}>{show?'Hide':'Show'}</button></div>{caps&&<small className="lg2-caps">Caps Lock is on</small>}</label>
-    {mode==='setup'&&<label>Confirm password<div className="login-in"><Icon name="lock" size={16}/><input required minLength={6} type={show?'text':'password'} value={f.confirm} onChange={set('confirm')} autoComplete="new-password"/></div></label>}
-    <button className="login-btn" disabled={busy}>{busy?'Please wait…':mode==='setup'?'Create admin & log in':'Log in'}</button>
-    {mode==='login'&&gid&&<><div className="login-or"><span>ya</span></div><div className="login-google" ref={gBtn}/></>}
-    {mode==='login'&&<p className="login-foot">You stay logged in on this device until you log out.</p>}
-   </>}
-  </form>
+ const checkCaps=e=>setCaps(Boolean(e.getModifierState&&e.getModifierState('CapsLock')));
+ const setup=mode==='setup';
+ // one labelled input with an icon (and, for passwords, the show / hide button)
+ const field=(name,label,icon,props,extra)=><div className="pl-field">
+  <label htmlFor={'pl-'+name}>{label}</label>
+  <div className="pl-input"><Icon name={icon} size={18}/><input id={'pl-'+name} value={f[name]} onChange={set(name)} {...props}/>{extra}</div>
+ </div>;
+ const eye=<button type="button" className="pl-eye" onClick={()=>setShow(s=>!s)} aria-label={show?'Hide password':'Show password'} aria-pressed={show}><Icon name={show?'eyeOff':'eye'} size={18}/></button>;
+ return <div className="pl-page">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"/>
+  <main className="pl-main">
+   <form className="pl-card" onSubmit={submit} aria-busy={busy}>
+    <header className="pl-brand"><span className="pl-logo"><img src="/logo.png" alt="Passary Refractories logo"/></span><b>Passary Refractories</b><small>SALES GROWTH</small></header>
+    <h1>{setup?'Create admin account':'Welcome back'}</h1>
+    <p className="pl-sub">{setup?'No users exist yet. Create the first Admin to get started.':'Sign in with your username and password.'}</p>
+    {error&&<div className="pl-error" role="alert"><Icon name="alert" size={16}/><span>{error}</span></div>}
+    {mode==='loading'?<div className="pl-loading" role="status"><span className="pl-spin"/>Loading…</div>:<>
+     {setup&&field('name','Full name','id',{autoComplete:'name',placeholder:'Your full name'})}
+     {field('username','Username','user',{required:true,autoFocus:true,minLength:3,autoComplete:'username',placeholder:'your.username',autoCapitalize:'none',spellCheck:false})}
+     {field('password','Password','lock',{required:true,minLength:setup?6:1,type:show?'text':'password',placeholder:setup?'At least 6 characters':'Enter your password',autoComplete:setup?'new-password':'current-password',onKeyUp:checkCaps,onKeyDown:checkCaps},eye)}
+     {caps&&<p className="pl-caps" role="status"><Icon name="alert" size={14}/>Caps Lock is on</p>}
+     {setup&&field('confirm','Confirm password','lock',{required:true,minLength:6,type:show?'text':'password',placeholder:'Type the password again',autoComplete:'new-password'})}
+     <button className="pl-btn" type="submit" disabled={busy}>{busy&&<span className="pl-spin"/>}{busy?(setup?'Creating account…':'Signing in…'):setup?'Create admin & sign in':'Sign in'}</button>
+     {mode==='login'&&gid&&<><div className="pl-or"><span>or</span></div><div className="pl-google" ref={gBtn}/></>}
+     <p className="pl-secure"><Icon name="lock" size={13}/>Authorized users only</p>
+     {mode==='login'&&<p className="pl-note">You stay signed in on this device until you log out.</p>}
+    </>}
+   </form>
+  </main>
+  <footer className="pl-foot">© {new Date().getFullYear()} Passary Refractories</footer>
  </div>
 }

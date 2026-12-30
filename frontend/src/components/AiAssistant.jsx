@@ -43,7 +43,7 @@ function mdTables(text){const out=[];let cur=null;String(text||'').replace(/\r/g
 const plain=t=>String(t||'').replace(/\*\*/g,'');
 const fileName=(ext)=>'AI-Answer-'+new Date().toISOString().slice(0,16).replace(/[T:]/g,'-')+'.'+ext;
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
-const PRINT_CSS='body{font-family:Segoe UI,Arial,sans-serif;color:#1f2937;margin:24px;font-size:12px}h1{font-size:17px;margin:0 0 4px}.sub{color:#6b7280;margin-bottom:14px}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #d1d5db;padding:5px 7px;text-align:left;vertical-align:top}th{background:#e7edf6}tr:nth-child(even) td{background:#f9fafb}p{margin:5px 0}h4{margin:10px 0 4px}button{all:unset}.ai-gap{height:6px}@page{margin:12mm}';
+const PRINT_CSS='body{font-family:Segoe UI,Arial,sans-serif;color:#1f2937;margin:24px;font-size:12px}h1{font-size:17px;margin:0 0 4px}.sub{color:#6b7280;margin-bottom:14px}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #d1d5db;padding:5px 7px;text-align:left;vertical-align:top}th{background:#e8f5ee}tr:nth-child(even) td{background:#f9fafb}p{margin:5px 0}h4{margin:10px 0 4px}button{all:unset}.ai-gap{height:6px}@page{margin:12mm}';
 // PDF: print the rendered answer in a hidden frame (browser Save as PDF)
 function exportPdf(el,question){if(!el)return;const f=document.createElement('iframe');f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';document.body.appendChild(f);const d=f.contentWindow.document;
  const esc=x=>String(x||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
